@@ -126,6 +126,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     int _requestedStreamHeight;
     CFTimeInterval _lastResolutionRequestTime;
     BOOL _resolutionRequestScheduled;
+    NSUInteger _orientationSettleGeneration;
 #endif
     CGPoint _appliedRestingOffset; // last portrait stream position applied at 1x
     uint16_t overlayLevel;
@@ -1752,6 +1753,12 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void)applicationDidBecomeActive:(NSNotification *)notification {
+#if !TARGET_OS_TV
+    // Folding makes the scene inactive for a moment, and a rotation asked for meanwhile can be dropped.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [self settleStreamOrientationAndResolution];
+    });
+#endif
     [Connection resetSysAudioPlaybackCooldown];
     appDidEnterBackgroundWithoutPip = false;
     PublicUtils.appDidEnterBackground = false;
@@ -2568,9 +2575,10 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     _streamOrientationMask = target;
     if (!changed && !rotationPending) return NO;
 
-    Log(LOG_I, @"Stream orientation: %@ for view %.0fx%.0f%@",
-        target == UIInterfaceOrientationMaskLandscape ? @"landscape" : @"portrait",
-        size.width, size.height, rotationPending ? @", rotating" : @"");
+    // Log() is compiled out of release builds; these lines help when reading the device log.
+    NSLog(@"[fold] orientation %s for view %.0fx%.0f%s",
+          target == UIInterfaceOrientationMaskLandscape ? "landscape" : "portrait",
+          size.width, size.height, rotationPending ? ", rotating" : "");
     // Applied after the current transition has started; UIKit queues the rotation.
     dispatch_async(dispatch_get_main_queue(), ^{
         [self refreshStreamOrientationPolicyForWindow:window];
@@ -2580,12 +2588,38 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
                 UIWindowSceneGeometryPreferencesIOS *preferences =
                     [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:target];
                 [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError * _Nonnull error) {
-                    Log(LOG_W, @"Stream orientation update failed: %@", error);
+                    NSLog(@"[fold] rotation request failed: domain %s code %ld",
+                          error.domain.UTF8String ?: "?", (long)error.code);
                 }];
             }
         }
     });
     return rotationPending;
+}
+
+- (BOOL)viewSizeMatchesOrientationLock:(CGSize)size {
+    if (!PublicUtils.isIPhone || _streamOrientationMask == 0) return YES;
+    return (_streamOrientationMask == UIInterfaceOrientationMaskLandscape) == (size.width > size.height);
+}
+
+// Runs once a resize or rotation has settled, and when the app becomes active again. UIKit can drop
+// a rotation asked for while the scene is busy folding (it goes inactive for a moment), so ask
+// again; if the view still has not turned a moment later, size the stream for the view as it is.
+- (void)settleStreamOrientationAndResolution {
+    if (!PublicUtils.isIPhone || _streamOrientationLockEnded) return;
+    CGSize size = self.view.bounds.size;
+    if (![self applyStreamOrientationForViewSize:size]) {
+        [self requestStreamResolutionForViewSize:size];
+        return;
+    }
+    NSUInteger generation = ++_orientationSettleGeneration;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (generation != self->_orientationSettleGeneration) return;
+        CGSize now = self.view.bounds.size;
+        if ([self viewSizeMatchesOrientationLock:now]) return;
+        NSLog(@"[fold] view %.0fx%.0f did not rotate; sizing the stream for it", now.width, now.height);
+        [self requestStreamResolutionForViewSize:now ignoringOrientationLock:YES];
+    });
 }
 
 - (void)applyStreamOrientationPreference {
@@ -2608,46 +2642,53 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [self requestStreamResolutionForViewSize:viewSize];
 }
 
-// iPhone Duo screens: folded and unfolded, portrait and landscape. The host registers the same
-// list in advance (Foundation "resolutions"), so switching to one of them is a mode change instead
-// of rebuilding its virtual display.
-static BOOL VLSnapToPresetResolution(int *width, int *height) {
-    static const int presets[][2] = {
-        {1398, 2034}, {2034, 1398}, // folded
-        {2008, 2854}, {2854, 2008}, // unfolded
-    };
-    for (size_t i = 0; i < sizeof(presets) / sizeof(presets[0]); i++) {
-        if (abs(*width - presets[i][0]) <= 8 && abs(*height - presets[i][1]) <= 8) {
-            *width = presets[i][0];
-            *height = presets[i][1];
-            return YES;
-        }
-    }
-    return NO;
+// iPhone Duo native screens in pixels: folded 1398x2034, unfolded 1878x2670. The host registers
+// the same list in advance (Foundation "resolutions"), so switching between them is a mode change
+// instead of rebuilding its virtual display. Used only when the view has that screen's shape.
+static BOOL VLPresetResolutionForView(CGSize viewSize, BOOL unfolded, int *width, int *height) {
+    const int shortSide = unfolded ? 1878 : 1398;
+    const int longSide = unfolded ? 2670 : 2034;
+    double viewAspect = MIN(viewSize.width, viewSize.height) / MAX(viewSize.width, viewSize.height);
+    double presetAspect = (double)shortSide / longSide;
+    if (fabs(viewAspect - presetAspect) > presetAspect * 0.03) return NO;
+    BOOL landscape = viewSize.width > viewSize.height;
+    *width = landscape ? longSide : shortSide;
+    *height = landscape ? shortSide : longSide;
+    return YES;
 }
 
 // Foldable iPhones: ask the host for a resolution matching the stream view at the stream's pixel
 // density, so the picture fills the folded or unfolded screen. Called with the target size as soon
 // as a resize starts, so the host can switch while the phone animates.
 - (void)requestStreamResolutionForViewSize:(CGSize)viewSize {
+    [self requestStreamResolutionForViewSize:viewSize ignoringOrientationLock:NO];
+}
+
+- (void)requestStreamResolutionForViewSize:(CGSize)viewSize ignoringOrientationLock:(BOOL)ignoreLock {
     if (!_dynamicResolutionActive || !PublicUtils.isFoldableRAMCached) return;
     if (_extWindow != nil) return; // video is shown on an external display
     if (_settings.framePacingMode.intValue == FramePacingModeInterpolation) return;
     if (viewSize.width < 1 || viewSize.height < 1 || _streamPixelsPerPoint <= 0) return;
 
-    int width = (int)lround(viewSize.width * _streamPixelsPerPoint / 2.0) * 2;
-    int height = (int)lround(viewSize.height * _streamPixelsPerPoint / 2.0) * 2;
-    const int maxSide = 4096;
-    if (width > maxSide || height > maxSide) {
-        double shrink = (double)maxSide / MAX(width, height);
-        width = (int)lround(width * shrink / 2.0) * 2;
-        height = (int)lround(height * shrink / 2.0) * 2;
-    }
     // A view in the other orientation than the lock is about to rotate; its size is not final.
-    if (PublicUtils.isIPhone && _streamOrientationMask != 0 &&
-        (_streamOrientationMask == UIInterfaceOrientationMaskLandscape) != (viewSize.width > viewSize.height)) return;
+    if (!ignoreLock && ![self viewSizeMatchesOrientationLock:viewSize]) {
+        NSLog(@"[fold] view %.0fx%.0f waits for rotation", viewSize.width, viewSize.height);
+        return;
+    }
 
-    BOOL preset = VLSnapToPresetResolution(&width, &height);
+    int width = 0, height = 0;
+    BOOL preset = VLPresetResolutionForView(viewSize, [self isUnfoldedViewSize:viewSize], &width, &height);
+    if (!preset) {
+        // Other screens: keep the pixel density this stream started with.
+        width = (int)lround(viewSize.width * _streamPixelsPerPoint / 2.0) * 2;
+        height = (int)lround(viewSize.height * _streamPixelsPerPoint / 2.0) * 2;
+        const int maxSide = 4096;
+        if (width > maxSide || height > maxSide) {
+            double shrink = (double)maxSide / MAX(width, height);
+            width = (int)lround(width * shrink / 2.0) * 2;
+            height = (int)lround(height * shrink / 2.0) * 2;
+        }
+    }
     if (width < 64 || height < 64) return;
     if (width == _requestedStreamWidth && height == _requestedStreamHeight) return;
 
@@ -2659,7 +2700,7 @@ static BOOL VLSnapToPresetResolution(int *width, int *height) {
             _resolutionRequestScheduled = YES;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 self->_resolutionRequestScheduled = NO;
-                [self requestStreamResolutionForViewSize:self.view.bounds.size];
+                [self requestStreamResolutionForViewSize:self.view.bounds.size ignoringOrientationLock:ignoreLock];
             });
         }
         return;
@@ -2667,9 +2708,9 @@ static BOOL VLSnapToPresetResolution(int *width, int *height) {
 
     int rc = LiRequestResolutionChange(width, height);
     _lastResolutionRequestTime = CACurrentMediaTime();
-    Log(LOG_I, @"Stream resize: view %.0fx%.0f, stream %dx%d -> %dx%d%@ (rc %d)",
-        viewSize.width, viewSize.height, _requestedStreamWidth, _requestedStreamHeight, width, height,
-        preset ? @" preset" : @"", rc);
+    NSLog(@"[fold] resolution request: view %.0fx%.0f, stream %dx%d -> %dx%d%s (rc %d)",
+          viewSize.width, viewSize.height, _requestedStreamWidth, _requestedStreamHeight, width, height,
+          preset ? " preset" : "", rc);
     if (rc == 0) {
         _requestedStreamWidth = width;
         _requestedStreamHeight = height;
@@ -2730,7 +2771,8 @@ static BOOL VLSnapToPresetResolution(int *width, int *height) {
             [CATransaction commit];
 #if !TARGET_OS_TV
             // Usually a no-op: the request already went out with the target size when the resize began.
-            [self requestStreamResolutionForViewSize:self.view.bounds.size];
+            // If a fold transition dropped the rotation, this asks for it again.
+            [self settleStreamOrientationAndResolution];
 #endif
         });
     }];
