@@ -19,6 +19,8 @@ let CursorInertiaDecelerationDefault: Float = 5.0
 let PortraitStreamOffsetDefaultsKey = "portraitStreamVerticalOffset"
 /// Stream orientation on iPhone: 0 = portrait, 1 = landscape (read by StreamFrameViewController).
 let StreamOrientationDefaultsKey = "streamOrientationPreference"
+/// Foldable iPhones, unfolded screen: 0 = portrait, 1 = landscape (default).
+let StreamOrientationUnfoldedDefaultsKey = "streamOrientationUnfoldedPreference"
 
 // Keep raw values stable for existing persisted codec preferences.
 @objc enum TemporarySettingsCodecPreference: Int {

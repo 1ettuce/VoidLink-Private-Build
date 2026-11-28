@@ -38,6 +38,21 @@ index ec70831..44290a7 100644
 +    Limelog("Resolution change requested: %dx%d\n", width, height);
 +    return 0;
 +}
+diff --git a/src/InputStream.c b/src/InputStream.c
+index 88b0949..97d6372 100644
+--- a/src/InputStream.c
++++ b/src/InputStream.c
+@@ -1027,7 +1027,9 @@ int LiSendUtf8TextEvent(const char *text, unsigned int length) {
+         return -1;
+     }
+ 
+-    holder->channelId = CTRL_CHANNEL_UTF8;
++    // Send text on the keyboard channel: ENet only orders reliable packets within a channel, and
++    // IME input mixes text with backspaces (keyboard events) that must arrive in the order sent.
++    holder->channelId = CTRL_CHANNEL_KEYBOARD;
+     holder->enetPacketFlags = ENET_PACKET_FLAG_RELIABLE;
+ 
+     // Magic + string length
 diff --git a/src/Limelight.h b/src/Limelight.h
 index 7ab5a7f..c20be7b 100644
 --- a/src/Limelight.h

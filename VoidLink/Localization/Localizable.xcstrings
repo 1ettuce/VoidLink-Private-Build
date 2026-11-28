@@ -21940,6 +21940,40 @@
         }
       }
     },
+    "Orientation (Folded)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 방향 (접었을 때)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面方向（折叠）"
+          }
+        }
+      }
+    },
+    "Orientation (Unfolded)" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "화면 방향 (펼쳤을 때)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "画面方向（展开）"
+          }
+        }
+      }
+    },
     "Portrait Stream Position" : {
       "extractionState" : "manual",
       "localizations" : {

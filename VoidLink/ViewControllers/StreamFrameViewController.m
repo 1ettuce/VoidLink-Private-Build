@@ -124,6 +124,8 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     double _streamPixelsPerPoint;
     int _requestedStreamWidth;
     int _requestedStreamHeight;
+    CFTimeInterval _lastResolutionRequestTime;
+    BOOL _resolutionRequestScheduled;
 #endif
     CGPoint _appliedRestingOffset; // last portrait stream position applied at 1x
     uint16_t overlayLevel;
@@ -2531,37 +2533,63 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [self applyStreamOrientationPreference];
 }
 
-// iPhone: the stream stays in the orientation chosen in the menu (Stream Orientation),
-// whatever the system rotation lock is. 0 = portrait, 1 = landscape.
-- (UIInterfaceOrientationMask)preferredStreamOrientationMask {
-    return [[NSUserDefaults standardUserDefaults] integerForKey:@"streamOrientationPreference"] == 1
-        ? UIInterfaceOrientationMaskLandscape
-        : UIInterfaceOrientationMaskPortrait;
+// Foldable iPhones: the unfolded screen is about twice the area of the folded one
+// (iPhone Duo: about 669x951 pt against 466x678 pt).
+- (BOOL)isUnfoldedViewSize:(CGSize)size {
+    return PublicUtils.isFoldableRAMCached && size.width * size.height > 450000.0;
+}
+
+// iPhone: the stream stays in the orientation chosen in the menu, whatever the system rotation
+// lock is. Foldable iPhones have one choice for the folded screen and one for the unfolded screen.
+// 0 = portrait, 1 = landscape; the unfolded screen defaults to landscape.
+- (UIInterfaceOrientationMask)preferredStreamOrientationMaskForViewSize:(CGSize)size {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSInteger value;
+    if ([self isUnfoldedViewSize:size]) {
+        value = [defaults objectForKey:@"streamOrientationUnfoldedPreference"] != nil
+            ? [defaults integerForKey:@"streamOrientationUnfoldedPreference"] : 1;
+    } else {
+        value = [defaults integerForKey:@"streamOrientationPreference"];
+    }
+    return value == 1 ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskPortrait;
+}
+
+// Locks the orientation chosen for a stream view of the given size. Returns YES when that size
+// is in the other orientation, meaning the view is about to rotate.
+- (BOOL)applyStreamOrientationForViewSize:(CGSize)size {
+    if (!PublicUtils.isIPhone || _streamOrientationLockEnded) return NO;
+
+    UIWindow *window = _deviceWindow ?: self.viewIfLoaded.window ?: self.navigationController.viewIfLoaded.window;
+    if (!window || size.width < 1 || size.height < 1) return NO;
+
+    UIInterfaceOrientationMask target = [self preferredStreamOrientationMaskForViewSize:size];
+    BOOL rotationPending = (target == UIInterfaceOrientationMaskLandscape) != (size.width > size.height);
+    BOOL changed = target != _streamOrientationMask;
+    _streamOrientationMask = target;
+    if (!changed && !rotationPending) return NO;
+
+    Log(LOG_I, @"Stream orientation: %@ for view %.0fx%.0f%@",
+        target == UIInterfaceOrientationMaskLandscape ? @"landscape" : @"portrait",
+        size.width, size.height, rotationPending ? @", rotating" : @"");
+    // Applied after the current transition has started; UIKit queues the rotation.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self refreshStreamOrientationPolicyForWindow:window];
+        if (@available(iOS 16.0, *)) {
+            UIWindowScene *scene = window.windowScene;
+            if (scene) {
+                UIWindowSceneGeometryPreferencesIOS *preferences =
+                    [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:target];
+                [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError * _Nonnull error) {
+                    Log(LOG_W, @"Stream orientation update failed: %@", error);
+                }];
+            }
+        }
+    });
+    return rotationPending;
 }
 
 - (void)applyStreamOrientationPreference {
-    if (!PublicUtils.isIPhone || _streamOrientationLockEnded) return;
-
-    UIWindow *window = _deviceWindow ?: self.viewIfLoaded.window ?: self.navigationController.viewIfLoaded.window;
-    if (!window) return;
-
-    UIInterfaceOrientationMask target = [self preferredStreamOrientationMask];
-    BOOL changed = target != _streamOrientationMask;
-    _streamOrientationMask = target;
-    [self refreshStreamOrientationPolicyForWindow:window];
-    if (!changed) return;
-
-    Log(LOG_I, @"Stream orientation set to %@", target == UIInterfaceOrientationMaskLandscape ? @"landscape" : @"portrait");
-    if (@available(iOS 16.0, *)) {
-        UIWindowScene *scene = window.windowScene;
-        if (scene) {
-            UIWindowSceneGeometryPreferencesIOS *preferences =
-                [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:target];
-            [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError * _Nonnull error) {
-                Log(LOG_W, @"Stream orientation update failed: %@", error);
-            }];
-        }
-    }
+    [self applyStreamOrientationForViewSize:self.view.bounds.size];
 }
 
 // Remember the pixel density of this stream so later screen shapes keep the same sharpness.
@@ -2615,11 +2643,30 @@ static BOOL VLSnapToPresetResolution(int *width, int *height) {
         width = (int)lround(width * shrink / 2.0) * 2;
         height = (int)lround(height * shrink / 2.0) * 2;
     }
+    // A view in the other orientation than the lock is about to rotate; its size is not final.
+    if (PublicUtils.isIPhone && _streamOrientationMask != 0 &&
+        (_streamOrientationMask == UIInterfaceOrientationMaskLandscape) != (viewSize.width > viewSize.height)) return;
+
     BOOL preset = VLSnapToPresetResolution(&width, &height);
     if (width < 64 || height < 64) return;
     if (width == _requestedStreamWidth && height == _requestedStreamHeight) return;
 
+    // The host needs about 0.3 s to switch its display; a second change inside that window can
+    // leave its capture on the old size. Space requests out and send the latest size afterwards.
+    CFTimeInterval wait = _lastResolutionRequestTime + 0.5 - CACurrentMediaTime();
+    if (wait > 0) {
+        if (!_resolutionRequestScheduled) {
+            _resolutionRequestScheduled = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                self->_resolutionRequestScheduled = NO;
+                [self requestStreamResolutionForViewSize:self.view.bounds.size];
+            });
+        }
+        return;
+    }
+
     int rc = LiRequestResolutionChange(width, height);
+    _lastResolutionRequestTime = CACurrentMediaTime();
     Log(LOG_I, @"Stream resize: view %.0fx%.0f, stream %dx%d -> %dx%d%@ (rc %d)",
         viewSize.width, viewSize.height, _requestedStreamWidth, _requestedStreamHeight, width, height,
         preset ? @" preset" : @"", rc);
@@ -2650,8 +2697,11 @@ static BOOL VLSnapToPresetResolution(int *width, int *height) {
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
 #if !TARGET_OS_TV
-    // Ask the host for the new size right away so it switches while the phone animates.
-    [self requestStreamResolutionForViewSize:size];
+    // Folding or unfolding can call for the other orientation; when the view is about to rotate,
+    // wait for that size. Otherwise ask the host for the new size right away.
+    if (![self applyStreamOrientationForViewSize:size]) {
+        [self requestStreamResolutionForViewSize:size];
+    }
 #endif
 
     NSUInteger resizeGeneration = ++_viewResizeGeneration;
