@@ -1,0 +1,57 @@
+diff --git a/src/ControlStream.c b/src/ControlStream.c
+index ec70831..44290a7 100644
+--- a/src/ControlStream.c
++++ b/src/ControlStream.c
+@@ -2439,3 +2439,35 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata) {
+     *metadata = hdrMetadata;
+     return true;
+ }
++
++// Asks a Sunshine host to resize the captured display during the stream. This uses the
++// dynamic parameter change extension (0x5506) with parameter type 0 (resolution) followed by
++// width and height, all little-endian 32-bit. The host replies with an IDR frame at the new size.
++int LiRequestResolutionChange(int width, int height) {
++    uint32_t payload[3];
++
++    if (width <= 0 || height <= 0) {
++        return -2;
++    }
++    if (stopping || packetTypes == NULL || !IS_SUNSHINE() || AppVersionQuad[0] < 5 ||
++        packetTypes[IDX_DYNAMIC_PARAM_CHANGE] == -1) {
++        return -1;
++    }
++
++    payload[0] = LE32((uint32_t)0);
++    payload[1] = LE32((uint32_t)width);
++    payload[2] = LE32((uint32_t)height);
++
++    if (!sendMessageAndForget(packetTypes[IDX_DYNAMIC_PARAM_CHANGE],
++                              sizeof(payload),
++                              payload,
++                              CTRL_CHANNEL_GENERIC,
++                              ENET_PACKET_FLAG_RELIABLE,
++                              false)) {
++        Limelog("Resolution change request: Transaction failed: %d\n", (int)LastSocketError());
++        return -1;
++    }
++
++    Limelog("Resolution change requested: %dx%d\n", width, height);
++    return 0;
++}
+diff --git a/src/Limelight.h b/src/Limelight.h
+index 7ab5a7f..c20be7b 100644
+--- a/src/Limelight.h
++++ b/src/Limelight.h
+@@ -1182,6 +1182,12 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata);
+ // frame, just that an IDR frame will arrive soon.
+ void LiRequestIdrFrame(void);
+ 
++// This function asks a Sunshine host to change the stream resolution during the session (for example
++// after a foldable device switches screens). The host reconfigures its display and sends an IDR frame
++// at the new size. Returns 0 if the request was sent, a negative value if the host or session does not
++// support it.
++int LiRequestResolutionChange(int width, int height);
++
+ int sendMicrophoneOpusData(const unsigned char* opusData, int opusLength);
+ void destroyMicrophoneStream(void);
+ int opus_encoder_ctl_wrapper(OpusEncoder *enc, int request, int value);
