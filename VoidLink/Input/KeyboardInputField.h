@@ -13,8 +13,6 @@ NS_ASSUME_NONNULL_BEGIN
 @interface KeyboardInputField : UITextField
 
 @property (nonatomic, copy, nullable) void (^backspaceHandler)(void);
-// Backspace taps since the owner last read and cleared it.
-@property (nonatomic) NSUInteger deleteTapCount;
 
 @end
 

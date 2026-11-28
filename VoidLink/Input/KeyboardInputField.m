@@ -16,7 +16,6 @@
 }
 
 - (void)deleteBackward {
-    self.deleteTapCount++;
     if (self.backspaceHandler) {
         self.backspaceHandler();
         return;

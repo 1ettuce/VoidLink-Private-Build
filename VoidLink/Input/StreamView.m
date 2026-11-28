@@ -66,9 +66,6 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
     NSMutableSet* keysDown;
     dispatch_queue_t keyboardTextQueue;
     NSString* sentKeyboardText;
-    // Input method mode last set on the PC (0 unknown, 1 Hangul, 2 English); keyboardTextQueue only.
-    int hostImeState;
-    CFTimeInterval hostImeStateTime;
 
     // iOS 13.4 mouse support
     NSInteger lastMouseButtonMask;
@@ -738,10 +735,6 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
         keyInputField.delegate = self;
         keyInputField.text = KeyboardInputSentinel;
         sentKeyboardText = @"";
-        keyInputField.deleteTapCount = 0;
-        dispatch_async(keyboardTextQueue, ^{
-            self->hostImeState = 0;
-        });
     #if !TARGET_OS_TV
     // Prepare the toolbar above the keyboard for more options
         if(settings.showKeyboardToolbar){
@@ -2007,121 +2000,6 @@ static NSArray<NSString*>* composedCharacters(NSString* string) {
     }];
     return characters;
 }
-
-// PC two-set (dubeolsik) keys for Hangul, as the character of the key on a US layout
-// ("R" means Shift+R). Compound vowels and final consonant clusters take two keys.
-static NSString* const VLChoseongKeys[19] = {
-    @"r", @"R", @"s", @"e", @"E", @"f", @"a", @"q", @"Q", @"t", @"T", @"d", @"w", @"W", @"c", @"z", @"x", @"v", @"g"
-};
-static NSString* const VLJungseongKeys[21] = {
-    @"k", @"o", @"i", @"O", @"j", @"p", @"u", @"P", @"h", @"hk", @"ho", @"hl", @"y", @"n", @"nj", @"np", @"nl", @"b", @"m", @"ml", @"l"
-};
-static NSString* const VLJongseongKeys[28] = {
-    @"", @"r", @"R", @"rt", @"s", @"sw", @"sg", @"e", @"f", @"fr", @"fa", @"fq", @"ft", @"fx", @"fv", @"fg",
-    @"a", @"q", @"qt", @"t", @"T", @"d", @"w", @"c", @"z", @"x", @"v", @"g"
-};
-// Hangul Compatibility Jamo U+3131 (consonants) to U+3163 (vowels), as shown while composing
-static NSString* const VLCompatJamoKeys[51] = {
-    @"r", @"R", @"rt", @"s", @"sw", @"sg", @"e", @"E", @"f", @"fr", @"fa", @"fq", @"ft", @"fx", @"fv", @"fg",
-    @"a", @"q", @"Q", @"qt", @"t", @"T", @"d", @"w", @"W", @"c", @"z", @"x", @"v", @"g",
-    @"k", @"o", @"i", @"O", @"j", @"p", @"u", @"P", @"h", @"hk", @"ho", @"hl", @"y", @"n", @"nj", @"np", @"nl", @"b", @"m", @"ml", @"l"
-};
-
-// Splits text into what a PC keyboard would type for it: Hangul becomes one token per two-set
-// key ("K" + key), anything else one token per character ("T" + character).
-static NSArray<NSString*>* hangulKeyTokens(NSString* string) {
-    NSMutableArray<NSString*>* tokens = [[NSMutableArray alloc] init];
-    for (NSString* character in composedCharacters(string)) {
-        unichar c = character.length == 1 ? [character characterAtIndex:0] : 0;
-        NSString* keys = nil;
-        if (c >= 0xAC00 && c <= 0xD7A3) {
-            int index = c - 0xAC00;
-            keys = [NSString stringWithFormat:@"%@%@%@", VLChoseongKeys[index / 588],
-                    VLJungseongKeys[(index % 588) / 28], VLJongseongKeys[index % 28]];
-        } else if (c >= 0x3131 && c <= 0x3163) {
-            keys = VLCompatJamoKeys[c - 0x3131];
-        }
-        if (keys != nil) {
-            for (NSUInteger i = 0; i < keys.length; i++) {
-                [tokens addObject:[@"K" stringByAppendingString:[keys substringWithRange:NSMakeRange(i, 1)]]];
-            }
-        } else {
-            [tokens addObject:[@"T" stringByAppendingString:character]];
-        }
-    }
-    return tokens;
-}
-#endif
-
-#if !TARGET_OS_TV
-// Korean from the on-screen keyboard goes to the PC as two-set keystrokes that its own input
-// method composes, the way the PC's keyboard would type it. Turned off with the
-// "hangulInputAsText" default, which sends composed text instead.
-- (BOOL)hangulKeystrokeMode {
-    return ![[NSUserDefaults standardUserDefaults] boolForKey:@"hangulInputAsText"];
-}
-
-// Must be called on keyboardTextQueue. F23 / F24 make the PC helper (ime-sync.ps1, started with
-// each stream) set the focused window's input method to Hangul / English, like pressing the
-// Han/Eng key only when needed. Sent again after a pause, in case another window got focus.
-- (void)setHostImeKorean:(BOOL)korean {
-    int state = korean ? 1 : 2;
-    CFTimeInterval now = CACurrentMediaTime();
-    if (hostImeState == state && now - hostImeStateTime < 5.0) {
-        hostImeStateTime = now;
-        return;
-    }
-    short key = korean ? 0x86 : 0x87; // VK_F23 / VK_F24
-    LiSendKeyboardEvent(key, KEY_ACTION_DOWN, 0);
-    usleep(10 * 1000);
-    LiSendKeyboardEvent(key, KEY_ACTION_UP, 0);
-    usleep(30 * 1000); // let the PC switch before the next key arrives
-    hostImeState = state;
-    hostImeStateTime = now;
-}
-
-// Sends what changed between two field contents as PC keystrokes. Typing on the Korean keyboard
-// only ever appends two-set keys (ㅎ -> 하 -> 한 is g, k, s), so the PC input method can compose
-// it itself. Backspace on iOS and on the PC both delete a jamo of the syllable being composed and
-// a whole character otherwise, so each backspace tap becomes one PC backspace.
-- (void)sendKeystrokesFrom:(NSString*)oldText to:(NSString*)newText deleteTaps:(NSUInteger)taps {
-    NSArray<NSString*>* oldTokens = hangulKeyTokens(oldText);
-    NSArray<NSString*>* newTokens = hangulKeyTokens(newText);
-    NSUInteger common = 0;
-    while (common < oldTokens.count && common < newTokens.count &&
-           [oldTokens[common] isEqualToString:newTokens[common]]) {
-        common++;
-    }
-    NSUInteger removed = oldTokens.count - common;
-    NSArray<NSString*>* added = [newTokens subarrayWithRange:NSMakeRange(common, newTokens.count - common)];
-    NSUInteger backspaces = 0;
-    if (removed > 0) {
-        backspaces = added.count == 0 ? MAX(taps, (NSUInteger)1) : removed;
-    }
-    if (backspaces == 0 && added.count == 0) return;
-
-    dispatch_async(keyboardTextQueue, ^{
-        for (NSUInteger i = 0; i < backspaces; i++) {
-            LiSendKeyboardEvent(0x08, KEY_ACTION_DOWN, 0);
-            usleep(50 * 1000);
-            LiSendKeyboardEvent(0x08, KEY_ACTION_UP, 0);
-        }
-        for (NSString* token in added) {
-            NSString* value = [token substringFromIndex:1];
-            if ([token hasPrefix:@"K"]) {
-                [self setHostImeKorean:YES];
-                struct KeyEvent event = [KeyboardSupport translateKeyEvent:[value characterAtIndex:0] withModifierFlags:0];
-                if (event.keycode != 0) [self sendLowLevelEventNow:event];
-            } else {
-                unichar first = [value characterAtIndex:0];
-                if ((first >= 'a' && first <= 'z') || (first >= 'A' && first <= 'Z')) {
-                    [self setHostImeKorean:NO];
-                }
-                [self sendKeyboardText:value];
-            }
-        }
-    });
-}
 #endif
 
 - (void)resetKeyboardTextField:(UITextField *)textField {
@@ -2166,9 +2044,6 @@ static NSArray<NSString*>* hangulKeyTokens(NSString* string) {
 #else
 
     NSString* inputText = textField.text ?: @"";
-    NSUInteger deleteTaps = keyInputField.deleteTapCount;
-    keyInputField.deleteTapCount = 0;
-    BOOL keystrokeMode = [self hangulKeystrokeMode];
 
     // While an IME is composing, the marked text isn't final yet. For most IMEs
     // (Japanese, Chinese) it can contain Latin letters that must not reach the host,
@@ -2189,9 +2064,7 @@ static NSArray<NSString*>* hangulKeyTokens(NSString* string) {
     // If it still held sent text (holding backspace deletes a whole word at once),
     // delete that text on the host instead.
     if (inputText.length == 0) {
-        NSUInteger backspaces = keystrokeMode
-            ? MAX(deleteTaps, (NSUInteger)1)
-            : MAX(composedCharacters(sentKeyboardText).count, (NSUInteger)1);
+        NSUInteger backspaces = MAX(composedCharacters(sentKeyboardText).count, (NSUInteger)1);
         dispatch_async(keyboardTextQueue, ^{
             for (NSUInteger i = 0; i < backspaces; i++) {
                 LiSendKeyboardEvent(0x08, KEY_ACTION_DOWN, 0);
@@ -2206,10 +2079,6 @@ static NSArray<NSString*>* hangulKeyTokens(NSString* string) {
     // Strip our sentinel
     NSString* currentText = [inputText hasPrefix:KeyboardInputSentinel] ? [inputText substringFromIndex:KeyboardInputSentinel.length] : inputText;
 
-    if (keystrokeMode) {
-        [self sendKeystrokesFrom:sentKeyboardText to:currentText deleteTaps:deleteTaps];
-        sentKeyboardText = currentText;
-    } else {
     // Some IMEs (like Korean) compose by replacing the characters they just typed
     // (ㅎ -> 하 -> 한), so we can't just send what was appended. Instead, find what
     // changed since the last update and send backspaces for the removed characters
@@ -2236,7 +2105,6 @@ static NSArray<NSString*>* hangulKeyTokens(NSString* string) {
             }
             [self sendKeyboardText:addedText];
         });
-    }
     }
 
     // Reset the text field once the user reaches a point where no IME could still
