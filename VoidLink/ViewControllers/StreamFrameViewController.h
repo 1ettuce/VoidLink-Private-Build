@@ -58,6 +58,8 @@
 #if !TARGET_OS_TV
 // Zero when this stream has no active orientation lock.
 @property (nonatomic, readonly) UIInterfaceOrientationMask streamOrientationMask;
+// Applies the Stream Orientation menu setting (portrait or landscape) to the running stream.
+- (void)applyStreamOrientationPreference;
 #endif
 
 - (void)updatePreferredDisplayMode:(BOOL)streamActive;

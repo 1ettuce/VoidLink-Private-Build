@@ -119,14 +119,11 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 #if !TARGET_OS_TV
     FloatingKeyboardButton* _floatingKeyboardButton;
     BOOL _streamOrientationLockEnded;
-    // Foldable iPhones: orientation to go back to when the phone is folded again.
-    UIInterfaceOrientationMask _foldedOrientationMask;
     // Foldable iPhones: ask the host for a new resolution when the stream view changes shape.
     BOOL _dynamicResolutionActive;
     double _streamPixelsPerPoint;
     int _requestedStreamWidth;
     int _requestedStreamHeight;
-    NSUInteger _resolutionRequestGeneration;
 #endif
     CGPoint _appliedRestingOffset; // last portrait stream position applied at 1x
     uint16_t overlayLevel;
@@ -1100,13 +1097,6 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
                                              selector:@selector(handleStreamAspectRatioChanged:)
                                                  name:@"StreamAspectRatioChanged"
                                                object:nil];
-#if !TARGET_OS_TV
-    // PublicUtils.hingeStatusDidChangeNotification
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(handleHingeStatusChanged:)
-                                                 name:@"VoidLinkHingeStatusDidChange"
-                                               object:nil];
-#endif
 #if 0
     // FIXME: This doesn't work reliably on iPad for some reason. Showing and hiding the keyboard
     // several times in a row will not correctly restore the state of the UIScrollView.
@@ -2538,54 +2528,40 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     UIWindow *window = self.viewIfLoaded.window ?: self.navigationController.viewIfLoaded.window;
     if (!window) return;
 
-    _streamOrientationMask = [PublicUtils getCurrentOrientationForWindow:window];
-    _foldedOrientationMask = PublicUtils.hingeStatus == VLHingeStatusClosed
-        ? _streamOrientationMask : UIInterfaceOrientationMaskPortrait;
-    [self refreshStreamOrientationPolicyForWindow:window];
-    // A stream started on the unfolded screen goes landscape right away.
-    [self applyFoldOrientationPolicy];
+    [self applyStreamOrientationPreference];
 }
 
-// Foldable iPhones: landscape while unfolded, the folded orientation while closed.
-// Half-open and unknown hinge states keep the current lock.
-- (void)applyFoldOrientationPolicy {
-    if (!PublicUtils.isIPhone || !PublicUtils.isFoldableRAMCached || !_settings.unlockDisplayOrientation) return;
-    if (_streamOrientationLockEnded || _streamOrientationMask == 0) return;
+// iPhone: the stream stays in the orientation chosen in the menu (Stream Orientation),
+// whatever the system rotation lock is. 0 = portrait, 1 = landscape.
+- (UIInterfaceOrientationMask)preferredStreamOrientationMask {
+    return [[NSUserDefaults standardUserDefaults] integerForKey:@"streamOrientationPreference"] == 1
+        ? UIInterfaceOrientationMaskLandscape
+        : UIInterfaceOrientationMaskPortrait;
+}
 
-    UIInterfaceOrientationMask target = 0;
-    switch (PublicUtils.hingeStatus) {
-        case VLHingeStatusFullyOpen:
-            target = UIInterfaceOrientationMaskLandscape;
-            break;
-        case VLHingeStatusClosed:
-            target = _foldedOrientationMask ?: UIInterfaceOrientationMaskPortrait;
-            break;
-        default:
-            return;
-    }
-    if (target == _streamOrientationMask) return;
+- (void)applyStreamOrientationPreference {
+    if (!PublicUtils.isIPhone || _streamOrientationLockEnded) return;
 
-    Log(LOG_I, @"Fold orientation: hinge %d, orientation mask %lu -> %lu",
-        (int)PublicUtils.hingeStatus, (unsigned long)_streamOrientationMask, (unsigned long)target);
-    _streamOrientationMask = target;
     UIWindow *window = _deviceWindow ?: self.viewIfLoaded.window ?: self.navigationController.viewIfLoaded.window;
+    if (!window) return;
+
+    UIInterfaceOrientationMask target = [self preferredStreamOrientationMask];
+    BOOL changed = target != _streamOrientationMask;
+    _streamOrientationMask = target;
     [self refreshStreamOrientationPolicyForWindow:window];
+    if (!changed) return;
+
+    Log(LOG_I, @"Stream orientation set to %@", target == UIInterfaceOrientationMaskLandscape ? @"landscape" : @"portrait");
     if (@available(iOS 16.0, *)) {
         UIWindowScene *scene = window.windowScene;
         if (scene) {
             UIWindowSceneGeometryPreferencesIOS *preferences =
                 [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:target];
             [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError * _Nonnull error) {
-                Log(LOG_W, @"Fold orientation update failed: %@", error);
+                Log(LOG_W, @"Stream orientation update failed: %@", error);
             }];
         }
     }
-}
-
-- (void)handleHingeStatusChanged:(NSNotification *)notification {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        [self applyFoldOrientationPolicy];
-    });
 }
 
 // Remember the pixel density of this stream so later screen shapes keep the same sharpness.
@@ -2600,30 +2576,35 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     _requestedStreamHeight = streamHeight;
     _dynamicResolutionActive = YES;
 
-    // The screen may have changed shape while connecting (for example unfolded and turned landscape).
-    if ((streamWidth > streamHeight) != (viewSize.width > viewSize.height)) {
-        [self scheduleStreamResolutionRequest];
+    // The screen may have changed shape while connecting (unfolded, or turned by the orientation setting).
+    [self requestStreamResolutionForViewSize:viewSize];
+}
+
+// iPhone Duo screens: folded and unfolded, portrait and landscape. The host registers the same
+// list in advance (Foundation "resolutions"), so switching to one of them is a mode change instead
+// of rebuilding its virtual display.
+static BOOL VLSnapToPresetResolution(int *width, int *height) {
+    static const int presets[][2] = {
+        {1398, 2034}, {2034, 1398}, // folded
+        {2008, 2854}, {2854, 2008}, // unfolded
+    };
+    for (size_t i = 0; i < sizeof(presets) / sizeof(presets[0]); i++) {
+        if (abs(*width - presets[i][0]) <= 8 && abs(*height - presets[i][1]) <= 8) {
+            *width = presets[i][0];
+            *height = presets[i][1];
+            return YES;
+        }
     }
+    return NO;
 }
 
-// Fold, unfold and rotation can arrive as several resizes; send one request after they settle.
-- (void)scheduleStreamResolutionRequest {
-    if (!_dynamicResolutionActive) return;
-    NSUInteger generation = ++_resolutionRequestGeneration;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (generation != self->_resolutionRequestGeneration) return;
-        [self requestStreamResolutionForCurrentView];
-    });
-}
-
-// Foldable iPhones: ask the host for a resolution matching the current stream view at the
-// stream's pixel density, so the picture fills the folded or unfolded screen.
-- (void)requestStreamResolutionForCurrentView {
+// Foldable iPhones: ask the host for a resolution matching the stream view at the stream's pixel
+// density, so the picture fills the folded or unfolded screen. Called with the target size as soon
+// as a resize starts, so the host can switch while the phone animates.
+- (void)requestStreamResolutionForViewSize:(CGSize)viewSize {
     if (!_dynamicResolutionActive || !PublicUtils.isFoldableRAMCached) return;
     if (_extWindow != nil) return; // video is shown on an external display
     if (_settings.framePacingMode.intValue == FramePacingModeInterpolation) return;
-
-    CGSize viewSize = self.view.bounds.size;
     if (viewSize.width < 1 || viewSize.height < 1 || _streamPixelsPerPoint <= 0) return;
 
     int width = (int)lround(viewSize.width * _streamPixelsPerPoint / 2.0) * 2;
@@ -2634,12 +2615,14 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
         width = (int)lround(width * shrink / 2.0) * 2;
         height = (int)lround(height * shrink / 2.0) * 2;
     }
+    BOOL preset = VLSnapToPresetResolution(&width, &height);
     if (width < 64 || height < 64) return;
-    if (abs(width - _requestedStreamWidth) <= 2 && abs(height - _requestedStreamHeight) <= 2) return;
+    if (width == _requestedStreamWidth && height == _requestedStreamHeight) return;
 
     int rc = LiRequestResolutionChange(width, height);
-    Log(LOG_I, @"Fold resize: view %.0fx%.0f, stream %dx%d -> %dx%d (rc %d)",
-        viewSize.width, viewSize.height, _requestedStreamWidth, _requestedStreamHeight, width, height, rc);
+    Log(LOG_I, @"Stream resize: view %.0fx%.0f, stream %dx%d -> %dx%d%@ (rc %d)",
+        viewSize.width, viewSize.height, _requestedStreamWidth, _requestedStreamHeight, width, height,
+        preset ? @" preset" : @"", rc);
     if (rc == 0) {
         _requestedStreamWidth = width;
         _requestedStreamHeight = height;
@@ -2666,6 +2649,10 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+#if !TARGET_OS_TV
+    // Ask the host for the new size right away so it switches while the phone animates.
+    [self requestStreamResolutionForViewSize:size];
+#endif
 
     NSUInteger resizeGeneration = ++_viewResizeGeneration;
     // Keep the video container's current size during UIKit's rotation animation.
@@ -2692,7 +2679,8 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
             }];
             [CATransaction commit];
 #if !TARGET_OS_TV
-            [self scheduleStreamResolutionRequest];
+            // Usually a no-op: the request already went out with the target size when the resize began.
+            [self requestStreamResolutionForViewSize:self.view.bounds.size];
 #endif
         });
     }];

@@ -419,6 +419,7 @@ enum SettingsItemID: String, Hashable, Identifiable {
     case statsOverlay = "statsOverlayStack"
     case unlockDisplayOrientation = "unlockDisplayOrientationStack"
     case portraitStreamOffset = "portraitStreamOffsetStack"
+    case streamOrientation = "streamOrientationStack"
     case backgroundSessionTimer = "backgroundSessionTimerStack"
     case appTheme = "appThemeStack"
     case optimizeGames = "optimizeGamesStack"
@@ -532,6 +533,7 @@ enum SettingsItemID: String, Hashable, Identifiable {
         case .statsOverlay: return "Statistics Overlay"
         case .unlockDisplayOrientation: return "90° Display Rotation"
         case .portraitStreamOffset: return "Portrait Stream Position"
+        case .streamOrientation: return "Stream Orientation"
         case .backgroundSessionTimer: return "Background Session"
         case .appTheme: return "Theme"
         case .optimizeGames: return "Optimize Game Settings"
@@ -1330,6 +1332,7 @@ final class SettingsItemRegistry: ObservableObject {
     let statsOverlay = SettingsItemModel<Int>(id: .statsOverlay, value: StatsOverlayLevel.off.rawValue)
     let unlockDisplayOrientation = SettingsItemModel<Int>(id: .unlockDisplayOrientation, value: 1)
     let portraitStreamOffset = SettingsItemModel<Double>(id: .portraitStreamOffset, value: 0)
+    let streamOrientation = SettingsItemModel<Int>(id: .streamOrientation, value: 0)
     let backgroundSessionTimer = SettingsItemModel<Double>(id: .backgroundSessionTimer, value: 0)
     let appTheme = SettingsItemModel<Int>(id: .appTheme, value: UIUserInterfaceStyle.light.rawValue)
     let optimizeGames = SettingsItemModel<Bool>(id: .optimizeGames, value:true)
@@ -1458,6 +1461,7 @@ final class SettingsItemRegistry: ObservableObject {
             statsOverlay.objectWillChange,
             unlockDisplayOrientation.objectWillChange,
             portraitStreamOffset.objectWillChange,
+            streamOrientation.objectWillChange,
             backgroundSessionTimer.objectWillChange,
             appTheme.objectWillChange,
             optimizeGames.objectWillChange,
@@ -2018,6 +2022,7 @@ final class SettingsSession: NSObject, ObservableObject {
 #if !os(tvOS)
         itemRegistry.unlockDisplayOrientation.value = snapshot.unlockDisplayOrientation ? 1 : 0
         itemRegistry.portraitStreamOffset.value = min(100, max(-100, snapshot.portraitStreamOffset.doubleValue))
+        itemRegistry.streamOrientation.value = UserDefaults.standard.integer(forKey: StreamOrientationDefaultsKey) == 1 ? 1 : 0
 #endif
         itemRegistry.backgroundSessionTimer.value = Double(snapshot.backgroundSessionTimer.intValue)
         itemRegistry.appTheme.value = snapshot.appTheme.intValue
@@ -2050,6 +2055,16 @@ final class SettingsSession: NSObject, ObservableObject {
         let savedFavoriteIdentifiers = (UserDefaults.standard.array(forKey: settingsFavoriteIdentifiersKey) as? [String])
             ?? defaultFavoriteSettingIdentifiers
         favoriteSettingIdentifiers = migratedFavoriteSettingIdentifiers(savedFavoriteIdentifiers)
+#if !os(tvOS)
+        // Show the Stream Orientation selector among the favorites once, on iPhone.
+        let streamOrientationFavoriteAddedKey = "streamOrientationFavoriteAdded"
+        if PublicUtils.isIPhone, !UserDefaults.standard.bool(forKey: streamOrientationFavoriteAddedKey) {
+            UserDefaults.standard.set(true, forKey: streamOrientationFavoriteAddedKey)
+            if !favoriteSettingIdentifiers.contains(SettingsItemID.streamOrientation.rawValue) {
+                favoriteSettingIdentifiers.insert(SettingsItemID.streamOrientation.rawValue, at: 0)
+            }
+        }
+#endif
         draggedFavoriteID = nil
         loadedRenderingBackend = snapshot.renderingBackend.intValue
 #if !os(tvOS)
@@ -3573,6 +3588,13 @@ final class SettingsSession: NSObject, ObservableObject {
         return options
     }
     
+    var streamOrientationOptions: [SettingsPickerOption<Int>] {
+        [
+            SettingsPickerOption(value: 0, title: "Portrait".localized),
+            SettingsPickerOption(value: 1, title: "Landscape".localized),
+        ]
+    }
+
     var appThemeOptions: [SettingsPickerOption<Int>] {
         let options = [
             SettingsPickerOption(
@@ -3604,6 +3626,20 @@ final class SettingsSession: NSObject, ObservableObject {
                 distribution: .equal,
                 isAvailable: !PublicUtils.isTVOS && PublicUtils.isIPhone,
                 isEnabled: { $0.unlockDisplayOrientationSelectorEnabled }
+            ),
+            pickerItem(
+                \.streamOrientation,
+                options: { $0.streamOrientationOptions },
+                distribution: .equal,
+                isAvailable: !PublicUtils.isTVOS && PublicUtils.isIPhone,
+                onValueChanged: { session in
+                    // Saved right away: the running stream reads it when it rotates.
+                    UserDefaults.standard.set(session.itemRegistry.streamOrientation.value, forKey: StreamOrientationDefaultsKey)
+#if !os(tvOS)
+                    guard session.isStreaming else { return }
+                    StreamFrameViewController.sharedInstance()?.applyStreamOrientationPreference()
+#endif
+                }
             ),
             sliderItem(
                 \.portraitStreamOffset,
@@ -5031,6 +5067,7 @@ final class SettingsSession: NSObject, ObservableObject {
         UserDefaults.standard.set(itemRegistry.cursorInertiaDeceleration.value.rounded(), forKey: CursorInertiaDecelerationDefaultsKey)
         settings.floatingKeyboardButton = itemRegistry.floatingKeyboardButton.value
         UserDefaults.standard.set(itemRegistry.portraitStreamOffset.value.rounded(), forKey: PortraitStreamOffsetDefaultsKey)
+        UserDefaults.standard.set(itemRegistry.streamOrientation.value, forKey: StreamOrientationDefaultsKey)
 
         // MARK: Controller
 

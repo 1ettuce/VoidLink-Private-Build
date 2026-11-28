@@ -55,11 +55,14 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
     DataManager *dataMan = [[DataManager alloc] init];
     Settings *currentSettings = [dataMan retrieveSettings];
 
+    // While streaming on iPhone, the Stream Orientation menu setting decides, regardless of the
+    // system rotation lock or the 90° Display Rotation setting.
+    if (PublicUtils.isIPhone) {
+        UIInterfaceOrientationMask streamMask = [StreamFrameViewController sharedInstance].streamOrientationMask;
+        if (streamMask != 0) return streamMask;
+    }
+
     if (currentSettings.unlockDisplayOrientation) {
-        if (PublicUtils.isIPhone) {
-            UIInterfaceOrientationMask streamMask = [StreamFrameViewController sharedInstance].streamOrientationMask;
-            if (streamMask != 0) return streamMask;
-        }
         return UIInterfaceOrientationMaskAll;
     }
 
