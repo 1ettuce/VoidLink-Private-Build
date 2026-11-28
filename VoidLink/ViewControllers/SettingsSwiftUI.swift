@@ -2054,17 +2054,18 @@ final class SettingsSession: NSObject, ObservableObject {
         menuMode = persistedMenuMode == .removeSettingItem ? .favorite : persistedMenuMode
         let savedFavoriteIdentifiers = (UserDefaults.standard.array(forKey: settingsFavoriteIdentifiersKey) as? [String])
             ?? defaultFavoriteSettingIdentifiers
-        favoriteSettingIdentifiers = migratedFavoriteSettingIdentifiers(savedFavoriteIdentifiers)
+        var loadedFavoriteIdentifiers = migratedFavoriteSettingIdentifiers(savedFavoriteIdentifiers)
 #if !os(tvOS)
         // Show the Stream Orientation selector among the favorites once, on iPhone.
         let streamOrientationFavoriteAddedKey = "streamOrientationFavoriteAdded"
         if PublicUtils.isIPhone, !UserDefaults.standard.bool(forKey: streamOrientationFavoriteAddedKey) {
             UserDefaults.standard.set(true, forKey: streamOrientationFavoriteAddedKey)
-            if !favoriteSettingIdentifiers.contains(SettingsItemID.streamOrientation.rawValue) {
-                favoriteSettingIdentifiers.insert(SettingsItemID.streamOrientation.rawValue, at: 0)
+            if !loadedFavoriteIdentifiers.contains(SettingsItemID.streamOrientation.rawValue) {
+                loadedFavoriteIdentifiers.insert(SettingsItemID.streamOrientation.rawValue, at: 0)
             }
         }
 #endif
+        favoriteSettingIdentifiers = loadedFavoriteIdentifiers
         draggedFavoriteID = nil
         loadedRenderingBackend = snapshot.renderingBackend.intValue
 #if !os(tvOS)
