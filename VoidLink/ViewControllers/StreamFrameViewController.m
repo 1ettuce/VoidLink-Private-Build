@@ -2585,7 +2585,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     UIWindow *window = _deviceWindow ?: self.viewIfLoaded.window ?: self.navigationController.viewIfLoaded.window;
     if (!window || size.width < 1 || size.height < 1) return NO;
 
-    UIInterfaceOrientationMask target = [self preferredStreamOrientationMaskForViewSize:size];
+    UIInterfaceOrientationMask target = [self preferredStreamOrientationMaskUnfolded:[self isUnfoldedForOrientation:size]];
     UIInterfaceOrientationMask current = size.width > size.height
         ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskPortrait;
     BOOL rotationPending = target != current;
@@ -2641,11 +2641,56 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     return YES;
 }
 
+// Fold state for the orientation lock: the hinge when it is known, otherwise the view size.
+// The hinge changes a moment (70-90 ms in device logs) before iOS moves the scene to the other
+// screen, while the view still has the old screen's size.
+- (BOOL)isUnfoldedForOrientation:(CGSize)size {
+    if (PublicUtils.isFoldableRAMCached) {
+        VLHingeStatus hinge = PublicUtils.hingeStatus;
+        if (hinge == VLHingeStatusClosed) return NO;
+        if (hinge == VLHingeStatusPartiallyOpen || hinge == VLHingeStatusFullyOpen) return YES;
+    }
+    return [self isUnfoldedViewSize:size];
+}
+
+// The iPhone Duo's unfolded screen keeps the orientation the scene had on the folded screen
+// when iOS moves it there, and refuses rotation requests afterwards (UISceneErrorDomain 101).
+// The folded screen does rotate on request. So when the hinge opens, turn the scene to the
+// unfolded-screen orientation right away, while it is still on the folded screen; when the
+// hinge closes, set the folded-screen orientation before the scene arrives there.
 - (void)handleHingeStatusChanged:(NSNotification *)notification {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSLog(@"[fold] hinge status %ld", (long)PublicUtils.hingeStatus);
-        [self settleStreamOrientationAndResolution];
-    });
+    void (^update)(void) = ^{
+        VLHingeStatus hinge = PublicUtils.hingeStatus;
+        NSLog(@"[fold] hinge status %ld", (long)hinge);
+        if (!PublicUtils.isIPhone || self->_streamOrientationLockEnded || self->_streamOrientationMask == 0) return;
+        if (hinge != VLHingeStatusClosed && hinge != VLHingeStatusPartiallyOpen && hinge != VLHingeStatusFullyOpen) return;
+
+        UIInterfaceOrientationMask target = [self preferredStreamOrientationMaskUnfolded:hinge != VLHingeStatusClosed];
+        UIWindow *window = self->_deviceWindow ?: self.viewIfLoaded.window;
+        if (window && target != self->_streamOrientationMask) {
+            NSLog(@"[fold] hinge turns the scene %s before the screen change",
+                  target == UIInterfaceOrientationMaskLandscape ? "landscape" : "portrait");
+            self->_orientationStepGeneration++; // supersedes a pending two-step rotation
+            self->_streamOrientationMask = target;
+            [self refreshStreamOrientationPolicyForWindow:window];
+            if (@available(iOS 16.0, *)) {
+                UIWindowScene *scene = window.windowScene;
+                if (scene) {
+                    UIWindowSceneGeometryPreferencesIOS *preferences =
+                        [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:target];
+                    [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError * _Nonnull error) {
+                        NSLog(@"[fold] hinge rotation request failed: code %ld", (long)error.code);
+                    }];
+                }
+            }
+        }
+        // Once the scene has moved and settled, retry the rotation and match the resolution.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [self settleStreamOrientationAndResolution];
+        });
+    };
+    if ([NSThread isMainThread]) update();
+    else dispatch_async(dispatch_get_main_queue(), update);
 }
 
 // Runs once a resize or rotation has settled, when the app becomes active again and when the hinge
