@@ -1100,6 +1100,14 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
                                              selector:@selector(handleStreamAspectRatioChanged:)
                                                  name:@"StreamAspectRatioChanged"
                                                object:nil];
+#if !TARGET_OS_TV
+    // PublicUtils.hingeStatusDidChangeNotification. iOS refuses landscape on the unfolded screen
+    // while the hinge is only partly open, so try again when the hinge state changes.
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(handleHingeStatusChanged:)
+                                                 name:@"VoidLinkHingeStatusDidChange"
+                                               object:nil];
+#endif
 #if 0
     // FIXME: This doesn't work reliably on iPad for some reason. Showing and hiding the keyboard
     // several times in a row will not correctly restore the state of the UIScrollView.
@@ -2595,6 +2603,13 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
         }
     });
     return rotationPending;
+}
+
+- (void)handleHingeStatusChanged:(NSNotification *)notification {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSLog(@"[fold] hinge status %ld", (long)PublicUtils.hingeStatus);
+        [self settleStreamOrientationAndResolution];
+    });
 }
 
 - (BOOL)viewSizeMatchesOrientationLock:(CGSize)size {
