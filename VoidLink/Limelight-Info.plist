@@ -126,7 +126,7 @@ VoidLink uses microphone to stream your voice to PC host. Microphone redirection
 		<string>armv7</string>
 	</array>
 	<key>UIRequiresFullScreen</key>
-	<true/>
+	<false/>
 	<key>UIStatusBarHidden</key>
 	<true/>
 	<key>UISupportedExternalAccessoryProtocols</key>
