@@ -118,6 +118,8 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     ToolboxViewController* toolBoxViewController;
 #if !TARGET_OS_TV
     FloatingKeyboardButton* _floatingKeyboardButton;
+    // Backing store for streamOrientationMask; its getter is custom, so it is not synthesized.
+    UIInterfaceOrientationMask _streamOrientationMask;
     BOOL _streamOrientationLockEnded;
     // Foldable iPhones: ask the host for a new resolution when the stream view changes shape.
     BOOL _dynamicResolutionActive;
@@ -2556,16 +2558,36 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 // iPhone: the stream stays in the orientation chosen in the menu, whatever the system rotation
 // lock is. Foldable iPhones have one choice for the folded screen and one for the unfolded screen.
 // 0 = portrait, 1 = landscape; the unfolded screen defaults to landscape.
-- (UIInterfaceOrientationMask)preferredStreamOrientationMaskForViewSize:(CGSize)size {
+- (UIInterfaceOrientationMask)preferredStreamOrientationMaskUnfolded:(BOOL)unfolded {
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     NSInteger value;
-    if ([self isUnfoldedViewSize:size]) {
+    if (unfolded) {
         value = [defaults objectForKey:@"streamOrientationUnfoldedPreference"] != nil
             ? [defaults integerForKey:@"streamOrientationUnfoldedPreference"] : 1;
     } else {
         value = [defaults integerForKey:@"streamOrientationPreference"];
     }
     return value == 1 ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskPortrait;
+}
+
+- (UIInterfaceOrientationMask)preferredStreamOrientationMaskForViewSize:(CGSize)size {
+    return [self preferredStreamOrientationMaskUnfolded:[self isUnfoldedViewSize:size]];
+}
+
+// What UIKit gets from AppDelegate while streaming. On a foldable, the hinge state is known a
+// moment before iOS moves the scene to the other screen, and iOS picks the new screen's
+// orientation from this mask at that point. The unfolded screen refuses later rotation
+// requests (UISceneErrorDomain 101), so the mask has to be right before the move.
+- (UIInterfaceOrientationMask)streamOrientationMask {
+    if (_streamOrientationMask == 0) return 0;
+    if (PublicUtils.isFoldableRAMCached) {
+        VLHingeStatus hinge = PublicUtils.hingeStatus;
+        if (hinge == VLHingeStatusClosed) return [self preferredStreamOrientationMaskUnfolded:NO];
+        if (hinge == VLHingeStatusPartiallyOpen || hinge == VLHingeStatusFullyOpen) {
+            return [self preferredStreamOrientationMaskUnfolded:YES];
+        }
+    }
+    return _streamOrientationMask;
 }
 
 // Locks the orientation chosen for a stream view of the given size. Returns YES when that size
@@ -2605,10 +2627,22 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 - (void)handleHingeStatusChanged:(NSNotification *)notification {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        NSLog(@"[fold] hinge status %ld", (long)PublicUtils.hingeStatus);
-        [self settleStreamOrientationAndResolution];
-    });
+    void (^update)(void) = ^{
+        if (!PublicUtils.isIPhone || self->_streamOrientationLockEnded || self->_streamOrientationMask == 0) return;
+        UIInterfaceOrientationMask mask = self.streamOrientationMask;
+        NSLog(@"[fold] hinge status %ld, orientation mask %lu", (long)PublicUtils.hingeStatus, (unsigned long)mask);
+        if (mask != self->_streamOrientationMask) {
+            self->_streamOrientationMask = mask;
+            UIWindow *window = self->_deviceWindow ?: self.viewIfLoaded.window;
+            if (window) [self refreshStreamOrientationPolicyForWindow:window];
+        }
+        // Once the move has settled, retry the rotation and match the resolution if needed.
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self settleStreamOrientationAndResolution];
+        });
+    };
+    if ([NSThread isMainThread]) update();
+    else dispatch_async(dispatch_get_main_queue(), update);
 }
 
 // Runs once a resize or rotation has settled, when the app becomes active again and when the hinge
