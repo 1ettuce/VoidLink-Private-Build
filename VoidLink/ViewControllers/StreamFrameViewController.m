@@ -118,8 +118,10 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     ToolboxViewController* toolBoxViewController;
 #if !TARGET_OS_TV
     FloatingKeyboardButton* _floatingKeyboardButton;
-    // Backing store for streamOrientationMask; its getter is custom, so it is not synthesized.
     UIInterfaceOrientationMask _streamOrientationMask;
+    NSUInteger _orientationStepGeneration;
+    UIInterfaceOrientationMask _orientationStepTarget;
+    CFTimeInterval _orientationStepTime;
     BOOL _streamOrientationLockEnded;
     // Foldable iPhones: ask the host for a new resolution when the stream view changes shape.
     BOOL _dynamicResolutionActive;
@@ -2574,21 +2576,6 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     return [self preferredStreamOrientationMaskUnfolded:[self isUnfoldedViewSize:size]];
 }
 
-// What UIKit gets from AppDelegate while streaming. On a foldable, the hinge state is known a
-// moment before iOS moves the scene to the other screen, and iOS picks the new screen's
-// orientation from this mask at that point. The unfolded screen refuses later rotation
-// requests (UISceneErrorDomain 101), so the mask has to be right before the move.
-- (UIInterfaceOrientationMask)streamOrientationMask {
-    if (_streamOrientationMask == 0) return 0;
-    if (PublicUtils.isFoldableRAMCached) {
-        VLHingeStatus hinge = PublicUtils.hingeStatus;
-        if (hinge == VLHingeStatusClosed) return [self preferredStreamOrientationMaskUnfolded:NO];
-        if (hinge == VLHingeStatusPartiallyOpen || hinge == VLHingeStatusFullyOpen) {
-            return [self preferredStreamOrientationMaskUnfolded:YES];
-        }
-    }
-    return _streamOrientationMask;
-}
 
 // Locks the orientation chosen for a stream view of the given size. Returns YES when that size
 // is in the other orientation, meaning the view is about to rotate.
@@ -2599,50 +2586,66 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     if (!window || size.width < 1 || size.height < 1) return NO;
 
     UIInterfaceOrientationMask target = [self preferredStreamOrientationMaskForViewSize:size];
-    BOOL rotationPending = (target == UIInterfaceOrientationMaskLandscape) != (size.width > size.height);
+    UIInterfaceOrientationMask current = size.width > size.height
+        ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskPortrait;
+    BOOL rotationPending = target != current;
     BOOL changed = target != _streamOrientationMask;
-    _streamOrientationMask = target;
     if (!changed && !rotationPending) return NO;
 
     // Log() is compiled out of release builds; these lines help when reading the device log.
     NSLog(@"[fold] orientation %s for view %.0fx%.0f%s",
           target == UIInterfaceOrientationMaskLandscape ? "landscape" : "portrait",
           size.width, size.height, rotationPending ? ", rotating" : "");
-    // Applied after the current transition has started; UIKit queues the rotation.
+
+    if (!rotationPending) {
+        _streamOrientationMask = target;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self refreshStreamOrientationPolicyForWindow:window];
+        });
+        return NO;
+    }
+
+    // On the iPhone Duo's unfolded screen, iOS refused every rotation request made while the
+    // mask already excluded the current orientation (UISceneErrorDomain 101), but rotated when
+    // the mask changed from the current orientation to the target (build #4). So allow the
+    // current orientation first, then switch to the target and ask for the rotation.
+    // Several retries can arrive together (resize start and end, app activation, hinge change);
+    // do not restart a step for the same target that is still under way.
+    CFTimeInterval now = CACurrentMediaTime();
+    if (target == _orientationStepTarget && now - _orientationStepTime < 0.5) return YES;
+    _orientationStepTarget = target;
+    _orientationStepTime = now;
+
+    _streamOrientationMask = current;
+    NSUInteger generation = ++_orientationStepGeneration;
     dispatch_async(dispatch_get_main_queue(), ^{
         [self refreshStreamOrientationPolicyForWindow:window];
-        if (@available(iOS 16.0, *)) {
-            UIWindowScene *scene = window.windowScene;
-            if (scene) {
-                UIWindowSceneGeometryPreferencesIOS *preferences =
-                    [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:target];
-                [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError * _Nonnull error) {
-                    NSLog(@"[fold] rotation request failed: domain %s code %ld",
-                          error.domain.UTF8String ?: "?", (long)error.code);
-                }];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (generation != self->_orientationStepGeneration || self->_streamOrientationLockEnded) return;
+            self->_streamOrientationMask = target;
+            [self refreshStreamOrientationPolicyForWindow:window];
+            if (@available(iOS 16.0, *)) {
+                UIWindowScene *scene = window.windowScene;
+                if (scene) {
+                    UIWindowSceneGeometryPreferencesIOS *preferences =
+                        [[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:target];
+                    [scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError * _Nonnull error) {
+                        NSLog(@"[fold] rotation request failed: domain %s code %ld: %s",
+                              error.domain.UTF8String ?: "?", (long)error.code,
+                              error.localizedDescription.UTF8String ?: "");
+                    }];
+                }
             }
-        }
+        });
     });
-    return rotationPending;
+    return YES;
 }
 
 - (void)handleHingeStatusChanged:(NSNotification *)notification {
-    void (^update)(void) = ^{
-        if (!PublicUtils.isIPhone || self->_streamOrientationLockEnded || self->_streamOrientationMask == 0) return;
-        UIInterfaceOrientationMask mask = self.streamOrientationMask;
-        NSLog(@"[fold] hinge status %ld, orientation mask %lu", (long)PublicUtils.hingeStatus, (unsigned long)mask);
-        if (mask != self->_streamOrientationMask) {
-            self->_streamOrientationMask = mask;
-            UIWindow *window = self->_deviceWindow ?: self.viewIfLoaded.window;
-            if (window) [self refreshStreamOrientationPolicyForWindow:window];
-        }
-        // Once the move has settled, retry the rotation and match the resolution if needed.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self settleStreamOrientationAndResolution];
-        });
-    };
-    if ([NSThread isMainThread]) update();
-    else dispatch_async(dispatch_get_main_queue(), update);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSLog(@"[fold] hinge status %ld", (long)PublicUtils.hingeStatus);
+        [self settleStreamOrientationAndResolution];
+    });
 }
 
 // Runs once a resize or rotation has settled, when the app becomes active again and when the hinge
