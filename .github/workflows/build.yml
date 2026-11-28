@@ -18,6 +18,9 @@ jobs:
         with:
           submodules: recursive
 
+      - name: Apply protocol patches
+        run: git -C moonlight-common/moonlight-common-c apply "$GITHUB_WORKSPACE/patches/voidlink-c-resolution-request.patch"
+
       - name: Select Xcode 27.2
         run: sudo xcode-select -s /Applications/Xcode_27.2.app/Contents/Developer
 
