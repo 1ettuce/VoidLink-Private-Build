@@ -2031,7 +2031,7 @@ final class SettingsSession: NSObject, ObservableObject {
         itemRegistry.unlockDisplayOrientation.value = snapshot.unlockDisplayOrientation ? 1 : 0
         itemRegistry.portraitStreamOffset.value = min(100, max(-100, snapshot.portraitStreamOffset.doubleValue))
         itemRegistry.streamOrientation.value = UserDefaults.standard.integer(forKey: StreamOrientationDefaultsKey) == 1 ? 1 : 0
-        itemRegistry.duoResolution.value = min(2, max(0, UserDefaults.standard.integer(forKey: DuoResolutionTierDefaultsKey)))
+        itemRegistry.duoResolution.value = min(1, max(0, UserDefaults.standard.integer(forKey: DuoResolutionTierDefaultsKey)))
         // The unfolded screen defaults to landscape.
         itemRegistry.streamOrientationUnfolded.value = UserDefaults.standard.object(forKey: StreamOrientationUnfoldedDefaultsKey) == nil
             ? 1 : (UserDefaults.standard.integer(forKey: StreamOrientationUnfoldedDefaultsKey) == 1 ? 1 : 0)
@@ -3639,17 +3639,16 @@ final class SettingsSession: NSObject, ObservableObject {
     
     var duoResolutionOptions: [SettingsPickerOption<Int>] {
         [
-            SettingsPickerOption(value: 0, title: "Full Size".localized),
-            SettingsPickerOption(value: 1, title: "Medium".localized),
-            SettingsPickerOption(value: 2, title: "Low".localized),
+            SettingsPickerOption(value: 0, title: "High".localized),
+            SettingsPickerOption(value: 1, title: "Low".localized),
         ]
     }
 
     /// Sizes of the selected tier, e.g. "Folded 932×1356 · Unfolded 1252×1780".
     var duoResolutionText: String {
-        let folded = ["1398×2034", "932×1356", "466×678"]
-        let unfolded = ["1878×2670", "1252×1780", "626×890"]
-        let tier = min(2, max(0, itemRegistry.duoResolution.value))
+        let folded = ["1398×2034", "932×1356"]
+        let unfolded = ["1878×2670", "1252×1780"]
+        let tier = min(1, max(0, itemRegistry.duoResolution.value))
         return "\("Folded".localized) \(folded[tier]) · \("Unfolded".localized) \(unfolded[tier])"
     }
 

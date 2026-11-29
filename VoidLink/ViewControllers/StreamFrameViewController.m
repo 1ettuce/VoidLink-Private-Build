@@ -2726,16 +2726,17 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 }
 
 // iPhone Duo stream resolutions, chosen in the menu (Stream Resolution). Native screens in
-// pixels are folded 1398x2034 (6 x 233:339) and unfolded 1878x2670 (6 x 313:445); the smaller
-// tiers are the only even sizes with exactly the same aspect ratio (4/6 and 2/6). The host
+// pixels are folded 1398x2034 (6 x 233:339) and unfolded 1878x2670 (6 x 313:445). High is the
+// native size; Low (4/6) is the next even size with exactly the same aspect ratio. The host
 // registers all of them in advance (Foundation "resolutions"), so switching is a mode change
 // instead of rebuilding its virtual display.
-static const int VLDuoFoldedSizes[3][2]   = { {1398, 2034}, {932, 1356}, {466, 678} };
-static const int VLDuoUnfoldedSizes[3][2] = { {1878, 2670}, {1252, 1780}, {626, 890} };
+static const int VLDuoFoldedSizes[2][2]   = { {1398, 2034}, {932, 1356} };
+static const int VLDuoUnfoldedSizes[2][2] = { {1878, 2670}, {1252, 1780} };
 
+// 0 High, 1 Low. An older third tier (2) maps to Low.
 static NSInteger VLDuoResolutionTier(void) {
     NSInteger tier = [[NSUserDefaults standardUserDefaults] integerForKey:@"duoResolutionTier"];
-    return (tier >= 0 && tier <= 2) ? tier : 0;
+    return MIN(MAX(tier, 0), 1);
 }
 
 // Used only when the view has that screen's shape.
