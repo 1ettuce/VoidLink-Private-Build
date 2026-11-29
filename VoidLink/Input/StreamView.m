@@ -71,6 +71,14 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
     CFTimeInterval hostImeStateTime;
     // The keyboard was opened because a PC text field got focus (remote text context).
     BOOL remoteTextKeyboardAuto;
+    // Part of the focused PC text field that must stay above the keyboard, in capture coordinates
+    // (CGRectNull when unknown), the capture size, and when it arrived.
+    CGRect remoteTextFocusRect;
+    CGSize remoteTextCaptureSize;
+    CFTimeInterval remoteTextFocusTime;
+    CGRect remoteTextKeyboardFrame; // latest keyboard end frame, screen coordinates
+    CGFloat remoteTextLift;          // how far the view is lifted for the text field now
+    BOOL remoteTextLiftInUse;        // this keyboard session is positioned by the text field
 
     // iOS 13.4 mouse support
     NSInteger lastMouseButtonMask;
@@ -448,6 +456,20 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
         return;
     }
 
+    if (keyInputField.isFirstResponder) {
+        remoteTextKeyboardFrame = [notification.userInfo[UIKeyboardFrameEndUserInfoKey] CGRectValue];
+        if (!CGRectIsNull(remoteTextFocusRect) &&
+            (remoteTextLiftInUse || CACurrentMediaTime() - remoteTextFocusTime < 3.0)) {
+            remoteTextLiftInUse = YES;
+            isInputingText = true;
+            [self applyRemoteTextLiftAnimated:NO];
+            [self refreshKeyboardToggleRecognizer:settings.keyboardToggleFingers.intValue];
+            if(keyboardToggleTip.superview && !keyboardToggleTip.hidden) [OnScreenWidgetView restoreFromTemporaryHideAll];
+            [keyboardToggleTip removeFromSuperview];
+            return;
+        }
+    }
+
     if(settings.liftStreamViewForKeyboard && !isInputingText){
         isInputingText = true;
         
@@ -581,6 +603,8 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
         [RelativeTouchGestureHandler updateKeyboardOcclusion:0];
     }
     else if(isInputingText){
+        remoteTextLift = 0;
+        remoteTextLiftInUse = NO;
         self.frame = _originalFrame;
         
         // Also restore Metal video view if using Metal rendering backend
@@ -738,6 +762,14 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
     NSLog(@"[textctx] flags=0x%04x editing=%d keyboardUp=%d auto=%d", flags, editing, keyboardUp, remoteTextKeyboardAuto);
 
     if (editing) {
+        [self rememberRemoteTextFocus:notification.userInfo flags:flags];
+        // Keyboard already up (opened earlier, or another field): move to the new field. Leave a view the
+        // tap-to-lift setting or the cursor mode positioned alone.
+        if (keyboardUp && ![self cursorKeyboardModeActive] &&
+            (remoteTextLiftInUse || !settings.liftStreamViewForKeyboard)) {
+            remoteTextLiftInUse = YES;
+            [self applyRemoteTextLiftAnimated:YES];
+        }
         UIKeyboardType wanted = (flags & LI_TEXT_CONTEXT_FLAG_PASSWORD) ? UIKeyboardTypeASCIICapable : UIKeyboardTypeDefault;
         if (keyInputField.keyboardType != wanted) {
             keyInputField.keyboardType = wanted;
@@ -752,6 +784,73 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
         if (keyboardUp || isInputingText) [self toggleKeyboard];
         keyInputField.keyboardType = UIKeyboardTypeDefault;
     }
+}
+#endif
+
+#if !TARGET_OS_TV
+// Keeps the part of the text field to show: the whole field when it is small (a search box, an address
+// bar), else the caret, else a band around where the tap landed (a large editor).
+- (void)rememberRemoteTextFocus:(NSDictionary *)info flags:(unsigned short)flags {
+    NSArray<NSNumber *> *capture = info[@"capture"];
+    NSArray<NSNumber *> *element = info[@"element"];
+    NSArray<NSNumber *> *caret = info[@"caret"];
+    NSArray<NSNumber *> *anchor = info[@"anchor"];
+    CGFloat captureHeight = capture.count == 2 ? capture[1].doubleValue : 0;
+    remoteTextFocusRect = CGRectNull;
+    if (captureHeight <= 0) return;
+    remoteTextCaptureSize = CGSizeMake(capture[0].doubleValue, captureHeight);
+
+    CGRect elementRect = element.count == 4
+        ? CGRectMake(element[0].doubleValue, element[1].doubleValue,
+                     element[2].doubleValue - element[0].doubleValue, element[3].doubleValue - element[1].doubleValue)
+        : CGRectNull;
+    CGRect caretRect = caret.count == 4
+        ? CGRectMake(caret[0].doubleValue, caret[1].doubleValue,
+                     caret[2].doubleValue - caret[0].doubleValue, caret[3].doubleValue - caret[1].doubleValue)
+        : CGRectNull;
+    if ((flags & LI_TEXT_CONTEXT_FLAG_ELEMENT_RECT) && elementRect.size.height > 0 &&
+        elementRect.size.height <= captureHeight * 0.25) {
+        remoteTextFocusRect = elementRect;
+    } else if ((flags & LI_TEXT_CONTEXT_FLAG_CARET_RECT) && caretRect.size.height > 0) {
+        remoteTextFocusRect = caretRect;
+    } else if ((flags & LI_TEXT_CONTEXT_FLAG_ANCHOR_POINT) && anchor.count == 2) {
+        CGFloat band = captureHeight * 0.03;
+        remoteTextFocusRect = CGRectMake(anchor[0].doubleValue - 1, anchor[1].doubleValue - band, 2, band * 2);
+    }
+    remoteTextFocusTime = CACurrentMediaTime();
+}
+
+// Lifts the stream just enough that the remembered text field sits above the keyboard (or not at all
+// when it already does), never so far that the bottom of the stream rises above the keyboard.
+- (void)applyRemoteTextLiftAnimated:(BOOL)animated {
+    UIView *container = self.superview;
+    if (!container || CGRectIsNull(remoteTextFocusRect) || CGRectIsEmpty(remoteTextKeyboardFrame) ||
+        remoteTextCaptureSize.height <= 0) return;
+
+    CGRect video = self.inputGeometry.videoRect;
+    if (CGRectIsEmpty(video)) video = self.bounds;
+    CGFloat fieldBottomInSelf = CGRectGetMinY(video) +
+        CGRectGetMaxY(remoteTextFocusRect) * (CGRectGetHeight(video) / remoteTextCaptureSize.height);
+    // Measure where things would be without the current lift.
+    CGFloat fieldBottom = [self convertPoint:CGPointMake(0, fieldBottomInSelf) toView:container].y + remoteTextLift;
+    CGFloat streamBottom = CGRectGetMaxY(self.frame) + remoteTextLift;
+    CGRect keyboard = [[PublicUtils screenForView:self].coordinateSpace convertRect:remoteTextKeyboardFrame
+                                                                  toCoordinateSpace:container];
+    CGFloat keyboardTop = CGRectGetMinY(keyboard);
+    CGFloat lift = fieldBottom + 24 - keyboardTop;
+    lift = MIN(MAX(lift, 0), MAX(streamBottom - keyboardTop, 0));
+
+    if (remoteTextLift == 0) self.originalFrame = self.frame; // the unlifted frame, fresh after fold changes
+    remoteTextLift = lift;
+    CGRect frame = self.originalFrame;
+    frame.origin.y -= lift;
+    NSLog(@"[textctx] lift=%.0f fieldBottom=%.0f keyboardTop=%.0f", lift, fieldBottom, keyboardTop);
+    void (^move)(void) = ^{
+        self.frame = frame;
+        [self liftMetalVideoViewIfNeeded:lift];
+    };
+    if (animated) [UIView animateWithDuration:0.25 animations:move];
+    else move();
 }
 #endif
 

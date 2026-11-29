@@ -768,9 +768,17 @@ void ClLogMessage(const char* format, ...)
 }
 
 // Foundation Sunshine: a tap or click from this phone focused (or left) a text field on the PC.
-void ClRemoteTextContext(unsigned short flags, unsigned char source, unsigned char cause)
+void ClRemoteTextContext(const LI_REMOTE_TEXT_CONTEXT* context)
 {
-    NSDictionary *info = @{ @"flags": @(flags), @"source": @(source), @"cause": @(cause) };
+    NSDictionary *info = @{
+        @"flags": @(context->flags),
+        @"source": @(context->source),
+        @"cause": @(context->cause),
+        @"anchor": @[@(context->anchorX), @(context->anchorY)],
+        @"element": @[@(context->elementLeft), @(context->elementTop), @(context->elementRight), @(context->elementBottom)],
+        @"caret": @[@(context->caretLeft), @(context->caretTop), @(context->caretRight), @(context->caretBottom)],
+        @"capture": @[@(context->captureWidth), @(context->captureHeight)],
+    };
     dispatch_async(dispatch_get_main_queue(), ^{
         [[NSNotificationCenter defaultCenter] postNotificationName:@"VoidLinkRemoteTextContextNotification"
                                                             object:nil

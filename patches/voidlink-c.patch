@@ -1,8 +1,8 @@
 diff --git a/src/ControlStream.c b/src/ControlStream.c
-index ec70831..3279c53 100644
+index ec70831..e69bdc4 100644
 --- a/src/ControlStream.c
 +++ b/src/ControlStream.c
-@@ -1403,6 +1403,25 @@ static void dispatchDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame, void
+@@ -1403,6 +1403,51 @@ static void dispatchDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame, void
      ListenerCallbacks.ds5HapticsIrV2(frame);
  }
  
@@ -16,19 +16,45 @@ index ec70831..3279c53 100644
 +    RemoteTextContextCallback = callback;
 +}
 +
++static int remoteTextReadLe32(const uint8_t* value) {
++    return (int)((uint32_t)value[0] | ((uint32_t)value[1] << 8) |
++                 ((uint32_t)value[2] << 16) | ((uint32_t)value[3] << 24));
++}
++
 +static void processRemoteTextContext(const uint8_t* payload, int payloadLength) {
 +    ConnListenerRemoteTextContext callback = RemoteTextContextCallback;
++    LI_REMOTE_TEXT_CONTEXT context;
 +    if (callback == NULL || payload == NULL || payloadLength != REMOTE_TEXT_CONTEXT_WIRE_SIZE ||
 +            payload[0] != 1 || payload[1] != REMOTE_TEXT_CONTEXT_WIRE_SIZE) {
 +        return;
 +    }
-+    callback((unsigned short)(payload[2] | (payload[3] << 8)), payload[24], payload[25]);
++    memset(&context, 0, sizeof(context));
++    context.flags = (unsigned short)(payload[2] | (payload[3] << 8));
++    context.source = payload[24];
++    context.cause = payload[25];
++    context.anchorX = remoteTextReadLe32(payload + 28);
++    context.anchorY = remoteTextReadLe32(payload + 32);
++    context.elementLeft = remoteTextReadLe32(payload + 36);
++    context.elementTop = remoteTextReadLe32(payload + 40);
++    context.elementRight = remoteTextReadLe32(payload + 44);
++    context.elementBottom = remoteTextReadLe32(payload + 48);
++    context.caretLeft = remoteTextReadLe32(payload + 52);
++    context.caretTop = remoteTextReadLe32(payload + 56);
++    context.caretRight = remoteTextReadLe32(payload + 60);
++    context.caretBottom = remoteTextReadLe32(payload + 64);
++    context.captureWidth = (unsigned int)remoteTextReadLe32(payload + 68);
++    context.captureHeight = (unsigned int)remoteTextReadLe32(payload + 72);
++    if (context.captureWidth == 0 || context.captureHeight == 0 ||
++            context.captureWidth > 1000000 || context.captureHeight > 1000000) {
++        return;
++    }
++    callback(&context);
 +}
 +
  static void controlReceiveThreadFunc(void* context) {
      int err;
  
-@@ -1645,6 +1664,12 @@ static void controlReceiveThreadFunc(void* context) {
+@@ -1645,6 +1690,12 @@ static void controlReceiveThreadFunc(void* context) {
                                                      NULL);
                  }
              }
@@ -41,7 +67,7 @@ index ec70831..3279c53 100644
              else if (ctlHdr->type == packetTypes[IDX_TERMINATION]) {
                  BYTE_BUFFER bb;
  
-@@ -2439,3 +2464,35 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata) {
+@@ -2439,3 +2490,35 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata) {
      *metadata = hdrMetadata;
      return true;
  }
@@ -107,10 +133,10 @@ index 21043ec..8da485b 100644
  #define UDP_RECV_POLL_TIMEOUT_MS 100
  
 diff --git a/src/Limelight.h b/src/Limelight.h
-index 7ab5a7f..372216e 100644
+index 7ab5a7f..9393d89 100644
 --- a/src/Limelight.h
 +++ b/src/Limelight.h
-@@ -1182,6 +1182,22 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata);
+@@ -1182,6 +1182,36 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata);
  // frame, just that an IDR frame will arrive soon.
  void LiRequestIdrFrame(void);
  
@@ -127,7 +153,21 @@ index 7ab5a7f..372216e 100644
 +#define LI_TEXT_CONTEXT_FLAG_EDITABLE      0x0002
 +#define LI_TEXT_CONTEXT_FLAG_PASSWORD      0x0004
 +#define LI_TEXT_CONTEXT_FLAG_MULTILINE     0x0008
-+typedef void(*ConnListenerRemoteTextContext)(unsigned short flags, unsigned char source, unsigned char cause);
++#define LI_TEXT_CONTEXT_FLAG_ANCHOR_POINT  0x0010
++#define LI_TEXT_CONTEXT_FLAG_ELEMENT_RECT  0x0020
++#define LI_TEXT_CONTEXT_FLAG_CARET_RECT    0x0040
++// Coordinates are in the host capture (stream video) space of captureWidth x captureHeight. The anchor is
++// where the tap or click landed; rectangles are left/top/right/bottom and valid only when their flag is set.
++typedef struct _LI_REMOTE_TEXT_CONTEXT {
++    unsigned short flags;
++    unsigned char source;
++    unsigned char cause;
++    int anchorX, anchorY;
++    int elementLeft, elementTop, elementRight, elementBottom;
++    int caretLeft, caretTop, caretRight, caretBottom;
++    unsigned int captureWidth, captureHeight;
++} LI_REMOTE_TEXT_CONTEXT;
++typedef void(*ConnListenerRemoteTextContext)(const LI_REMOTE_TEXT_CONTEXT* context);
 +void LiSetRemoteTextContextCallback(ConnListenerRemoteTextContext callback);
 +
  int sendMicrophoneOpusData(const unsigned char* opusData, int opusLength);
