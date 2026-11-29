@@ -1,8 +1,47 @@
 diff --git a/src/ControlStream.c b/src/ControlStream.c
-index ec70831..44290a7 100644
+index ec70831..3279c53 100644
 --- a/src/ControlStream.c
 +++ b/src/ControlStream.c
-@@ -2439,3 +2439,35 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata) {
+@@ -1403,6 +1403,25 @@ static void dispatchDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame, void
+     ListenerCallbacks.ds5HapticsIrV2(frame);
+ }
+ 
++// Remote text context (Foundation Sunshine 0x550C): a 76-byte little-endian record. Only the fields
++// the client acts on are decoded; the rest (rectangles, ids) are checked for size and version only.
++#define REMOTE_TEXT_CONTEXT_PACKET_TYPE 0x550C
++#define REMOTE_TEXT_CONTEXT_WIRE_SIZE 76
++ConnListenerRemoteTextContext RemoteTextContextCallback;
++
++void LiSetRemoteTextContextCallback(ConnListenerRemoteTextContext callback) {
++    RemoteTextContextCallback = callback;
++}
++
++static void processRemoteTextContext(const uint8_t* payload, int payloadLength) {
++    ConnListenerRemoteTextContext callback = RemoteTextContextCallback;
++    if (callback == NULL || payload == NULL || payloadLength != REMOTE_TEXT_CONTEXT_WIRE_SIZE ||
++            payload[0] != 1 || payload[1] != REMOTE_TEXT_CONTEXT_WIRE_SIZE) {
++        return;
++    }
++    callback((unsigned short)(payload[2] | (payload[3] << 8)), payload[24], payload[25]);
++}
++
+ static void controlReceiveThreadFunc(void* context) {
+     int err;
+ 
+@@ -1645,6 +1664,12 @@ static void controlReceiveThreadFunc(void* context) {
+                                                     NULL);
+                 }
+             }
++            else if (IS_SUNSHINE() && ctlHdr->type == REMOTE_TEXT_CONTEXT_PACKET_TYPE) {
++                if (packetLength > (int)sizeof(*ctlHdr)) {
++                    processRemoteTextContext((const uint8_t*)(ctlHdr + 1),
++                                             packetLength - (int)sizeof(*ctlHdr));
++                }
++            }
+             else if (ctlHdr->type == packetTypes[IDX_TERMINATION]) {
+                 BYTE_BUFFER bb;
+ 
+@@ -2439,3 +2464,35 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata) {
      *metadata = hdrMetadata;
      return true;
  }
@@ -53,11 +92,25 @@ index 88b0949..97d6372 100644
      holder->enetPacketFlags = ENET_PACKET_FLAG_RELIABLE;
  
      // Magic + string length
+diff --git a/src/Limelight-internal.h b/src/Limelight-internal.h
+index 21043ec..8da485b 100644
+--- a/src/Limelight-internal.h
++++ b/src/Limelight-internal.h
+@@ -105,6 +105,9 @@ extern uint32_t EncryptionFeaturesEnabled;
+ #define ML_FF_SESSION_ID_V1 0x02 // Client supports X-SS-Ping-Payload and X-SS-Connect-Data
+ #define ML_FF_DS5_HAPTICS_PCM 0x04 // Client accepts authored DualSense PCM on the control stream
+ #define ML_FF_DS5_HAPTICS_IR_V2 0x08 // Client selected simulated DualSense and accepts authored IR v2
++#define ML_FF_REMOTE_TEXT_CONTEXT 0x10 // Client accepts remote text context updates (0x550C)
++
++extern ConnListenerRemoteTextContext RemoteTextContextCallback;
+ 
+ #define UDP_RECV_POLL_TIMEOUT_MS 100
+ 
 diff --git a/src/Limelight.h b/src/Limelight.h
-index 7ab5a7f..c20be7b 100644
+index 7ab5a7f..372216e 100644
 --- a/src/Limelight.h
 +++ b/src/Limelight.h
-@@ -1182,6 +1182,12 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata);
+@@ -1182,6 +1182,22 @@ bool LiGetHdrMetadata(PSS_HDR_METADATA metadata);
  // frame, just that an IDR frame will arrive soon.
  void LiRequestIdrFrame(void);
  
@@ -67,6 +120,30 @@ index 7ab5a7f..c20be7b 100644
 +// support it.
 +int LiRequestResolutionChange(int width, int height);
 +
++// Remote text context (Foundation Sunshine protocol extension, packet 0x550C). The host sends it when a
++// tap or click from this client focuses (or leaves) a text field on the PC. Set the callback before
++// starting the connection: the client only offers the capability when a callback is set.
++#define LI_TEXT_CONTEXT_FLAG_ACTIVE        0x0001
++#define LI_TEXT_CONTEXT_FLAG_EDITABLE      0x0002
++#define LI_TEXT_CONTEXT_FLAG_PASSWORD      0x0004
++#define LI_TEXT_CONTEXT_FLAG_MULTILINE     0x0008
++typedef void(*ConnListenerRemoteTextContext)(unsigned short flags, unsigned char source, unsigned char cause);
++void LiSetRemoteTextContextCallback(ConnListenerRemoteTextContext callback);
++
  int sendMicrophoneOpusData(const unsigned char* opusData, int opusLength);
  void destroyMicrophoneStream(void);
  int opus_encoder_ctl_wrapper(OpusEncoder *enc, int request, int value);
+diff --git a/src/SdpGenerator.c b/src/SdpGenerator.c
+index e8ae741..22cbb61 100644
+--- a/src/SdpGenerator.c
++++ b/src/SdpGenerator.c
+@@ -280,6 +280,9 @@ static PSDP_OPTION getAttributesList(char*urlSafeAddr) {
+         if (ListenerCallbacks.ds5HapticsIrV2 != NULL) {
+             moonlightFeatureFlags |= ML_FF_DS5_HAPTICS_IR_V2;
+         }
++        if (RemoteTextContextCallback != NULL) {
++            moonlightFeatureFlags |= ML_FF_REMOTE_TEXT_CONTEXT;
++        }
+         snprintf(payloadStr, sizeof(payloadStr), "%" PRIu32, moonlightFeatureFlags);
+         err |= addAttributeString(&optionHead, "x-ml-general.featureFlags", payloadStr);
+         if (VideoTransport.read != NULL) {

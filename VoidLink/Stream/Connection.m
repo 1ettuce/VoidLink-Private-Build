@@ -767,6 +767,17 @@ void ClLogMessage(const char* format, ...)
     va_end(va);
 }
 
+// Foundation Sunshine: a tap or click from this phone focused (or left) a text field on the PC.
+void ClRemoteTextContext(unsigned short flags, unsigned char source, unsigned char cause)
+{
+    NSDictionary *info = @{ @"flags": @(flags), @"source": @(source), @"cause": @(cause) };
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"VoidLinkRemoteTextContextNotification"
+                                                            object:nil
+                                                          userInfo:info];
+    });
+}
+
 void ClRumble(unsigned short controllerNumber, unsigned short lowFreqMotor, unsigned short highFreqMotor)
 {
     [_callbacks rumble:controllerNumber lowFreqMotor:lowFreqMotor highFreqMotor:highFreqMotor];
@@ -1068,6 +1079,9 @@ void ClDs5HapticsIrV2(const LI_DS5_HAPTICS_IR_FRAME_V2* frame)
     _clCallbacks.setMotionEventState = ClSetMotionEventState;
     _clCallbacks.setControllerLED = ClSetControllerLED;
     _clCallbacks.setAdaptiveTriggers = ClSetAdaptiveTriggers;
+#if !TARGET_OS_TV
+    LiSetRemoteTextContextCallback(ClRemoteTextContext);
+#endif
     useDualSenseAuthoredPCM = (config.emulatedControllerType == ControllerEmulationPsEnhancedHaptic
                                && ControllerUtil.hasDualSenseController) || config.hapticEngine == HapticEnginePreferenceRumbleDevice;
     if (useDualSenseAuthoredPCM) {

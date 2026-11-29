@@ -430,6 +430,7 @@ enum SettingsItemID: String, Hashable, Identifiable {
     // MARK: Others - manual additions
 
     case softKeyboardToolbar = "softKeyboardToolbarStack"
+    case autoKeyboard = "autoKeyboardStack"
     case softKeyboardHeight = "softKeyboardHeightStack"
     case rememberFoldState = "rememberFoldStateStack"
 
@@ -543,6 +544,7 @@ enum SettingsItemID: String, Hashable, Identifiable {
         case .optimizeGames: return "Optimize Game Settings"
         case .multiController: return "Multi-Controller Mode"
         case .softKeyboardToolbar: return "Soft Keyboard Toolbar"
+        case .autoKeyboard: return "Auto Keyboard for PC Text Fields"
         case .softKeyboardHeight: return "Designate Soft Keyboard Height"
         case .rememberFoldState: return "Remember Menu Fold/Expand"
         case .touchModeExperimental: return "Touch Mode"
@@ -1344,6 +1346,7 @@ final class SettingsItemRegistry: ObservableObject {
     let optimizeGames = SettingsItemModel<Bool>(id: .optimizeGames, value:true)
     let multiController = SettingsItemModel<Bool>(id: .multiController, value: true)
     let softKeyboardToolbar = SettingsItemModel<Bool>(id: .softKeyboardToolbar, value: true)
+    let autoKeyboard = SettingsItemModel<Bool>(id: .autoKeyboard, value: true)
     let softKeyboardHeight = SettingsItemModel<Double>(id: .softKeyboardHeight, value: 0)
     let rememberFoldState = SettingsItemModel<Bool>(id: .rememberFoldState, value: true)
 
@@ -1475,6 +1478,7 @@ final class SettingsItemRegistry: ObservableObject {
             optimizeGames.objectWillChange,
             multiController.objectWillChange,
             softKeyboardToolbar.objectWillChange,
+            autoKeyboard.objectWillChange,
             softKeyboardHeight.objectWillChange,
             rememberFoldState.objectWillChange,
 
@@ -2042,6 +2046,8 @@ final class SettingsSession: NSObject, ObservableObject {
         itemRegistry.multiController.value = snapshot.multiController
 #if !os(tvOS)
         itemRegistry.softKeyboardToolbar.value = snapshot.showKeyboardToolbar
+        itemRegistry.autoKeyboard.value = UserDefaults.standard.object(forKey: "autoKeyboardForRemoteText") == nil
+            || UserDefaults.standard.bool(forKey: "autoKeyboardForRemoteText")
         itemRegistry.softKeyboardHeight.value = snapshot.softKeyboardHeight
 #endif
         itemRegistry.rememberFoldState.value = snapshot.rememberFoldState
@@ -3780,6 +3786,13 @@ final class SettingsSession: NSObject, ObservableObject {
                 \.softKeyboardToolbar,
                 isAvailable: !PublicUtils.isTVOS
             ),
+            toggleItem(
+                \.autoKeyboard,
+                isAvailable: !PublicUtils.isTVOS,
+                onValueChanged: { session in
+                    UserDefaults.standard.set(session.itemRegistry.autoKeyboard.value, forKey: "autoKeyboardForRemoteText")
+                }
+            ),
             doubleBackedToggleItem(
                 \.softKeyboardHeight,
                 setValue: { session, model, newValue in
@@ -5207,6 +5220,7 @@ final class SettingsSession: NSObject, ObservableObject {
         settings.optimizeGames = itemRegistry.optimizeGames.value
         settings.multiController = itemRegistry.multiController.value
         settings.showKeyboardToolbar = itemRegistry.softKeyboardToolbar.value
+        UserDefaults.standard.set(itemRegistry.autoKeyboard.value, forKey: "autoKeyboardForRemoteText")
         settings.softKeyboardHeight = Float(itemRegistry.softKeyboardHeight.value)
         settings.rememberFoldState = itemRegistry.rememberFoldState.value
         settings.settingsMenuOffset = NSNumber(value: Double(settingsMenuOffset))

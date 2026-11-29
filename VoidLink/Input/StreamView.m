@@ -69,6 +69,8 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
     // Input method mode last set on the PC (0 unknown, 1 Hangul, 2 English); keyboardTextQueue only.
     int hostImeState;
     CFTimeInterval hostImeStateTime;
+    // The keyboard was opened because a PC text field got focus (remote text context).
+    BOOL remoteTextKeyboardAuto;
 
     // iOS 13.4 mouse support
     NSInteger lastMouseButtonMask;
@@ -159,6 +161,10 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
     [[NSNotificationCenter defaultCenter] removeObserver:self name:VoidLinkTvOSRemotePlayPauseTappedNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(tvOSRemoteMenuTapped:) name:VoidLinkTvOSRemoteMenuTappedNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(tvOSRemotePlayPauseTapped:) name:VoidLinkTvOSRemotePlayPauseTappedNotification object:nil];
+#endif
+#if !TARGET_OS_TV
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:@"VoidLinkRemoteTextContextNotification" object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(remoteTextContextChanged:) name:@"VoidLinkRemoteTextContextNotification" object:nil];
 #endif
     
     self->comboKeyModifierFlags = (UIKeyModifierControl|UIKeyModifierAlternate|UIKeyModifierShift);
@@ -717,6 +723,38 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
 #endif
 
 
+#if !TARGET_OS_TV
+// Foundation reports when a tap or click from this phone focused a text field on the PC, or moved
+// focus out of it. Open the keyboard for a text field; close it again only if it was opened this way,
+// so a keyboard the user opened stays up. Password fields get the English (ASCII) keyboard.
+- (void)remoteTextContextChanged:(NSNotification *)notification {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([defaults objectForKey:@"autoKeyboardForRemoteText"] != nil && ![defaults boolForKey:@"autoKeyboardForRemoteText"]) return;
+    if (self.window == nil) return;
+
+    unsigned short flags = [notification.userInfo[@"flags"] unsignedShortValue];
+    BOOL editing = (flags & LI_TEXT_CONTEXT_FLAG_ACTIVE) && (flags & LI_TEXT_CONTEXT_FLAG_EDITABLE);
+    BOOL keyboardUp = keyInputField.isFirstResponder;
+    NSLog(@"[textctx] flags=0x%04x editing=%d keyboardUp=%d auto=%d", flags, editing, keyboardUp, remoteTextKeyboardAuto);
+
+    if (editing) {
+        UIKeyboardType wanted = (flags & LI_TEXT_CONTEXT_FLAG_PASSWORD) ? UIKeyboardTypeASCIICapable : UIKeyboardTypeDefault;
+        if (keyInputField.keyboardType != wanted) {
+            keyInputField.keyboardType = wanted;
+            if (keyboardUp) [keyInputField reloadInputViews];
+        }
+        if (!keyboardUp && !isInputingText) {
+            [self toggleKeyboard];
+            remoteTextKeyboardAuto = YES;
+        }
+    } else if (remoteTextKeyboardAuto) {
+        remoteTextKeyboardAuto = NO;
+        if (keyboardUp || isInputingText) [self toggleKeyboard];
+        keyInputField.keyboardType = UIKeyboardTypeDefault;
+    }
+}
+#endif
+
 // Floating keyboard button: closes the keyboard if it's open, otherwise opens it like the other keyboard buttons.
 - (void)toggleSoftKeyboardFromButton{
     if(isInputingText) [self toggleKeyboard];
@@ -727,12 +765,14 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
     // NSLog(@"toggleKeyboard markmark, %d", isInputingText);
     if (isInputingText) {
         Log(LOG_D, @"Closing the keyboard");
+        remoteTextKeyboardAuto = NO;
         [keyInputField resignFirstResponder];
         if(self->keyboardToggleTip.superview && !self->keyboardToggleTip.hidden) [OnScreenWidgetView restoreFromTemporaryHideAll];
         [keyboardToggleTip removeFromSuperview];
         // [OnScreenWidgetView restoreFromTemporaryHideAll];
     } else {
         Log(LOG_D, @"Opening the keyboard");
+        remoteTextKeyboardAuto = NO;
         [self addSubview:keyInputField];
         // Prepare the textbox used to capture keyboard events.
         keyInputField.delegate = self;
