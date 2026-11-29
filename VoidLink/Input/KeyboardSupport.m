@@ -265,10 +265,45 @@
         }
     }
     
+    if (down) [KeyboardSupport syncHostInputMethodForKey:key];
     LiSendKeyboardEvent(0x8000 | keyCode,
                         down ? KEY_ACTION_DOWN : KEY_ACTION_UP,
                         modifierFlags);
     return true;
+}
+
+// The PC's input method composes what these keys type, so its Hangul / English mode decides the
+// result, whatever language the phone keyboard is in. Match the PC to the character the phone
+// keyboard produced: F23 asks the PC helper (C:\ApolloScripts\ime-sync.ps1, started with each
+// stream) to set the focused window to Hangul, F24 to English. Sent only when the language
+// changes, and again after a pause in case another PC window has focus by then.
++ (void)syncHostInputMethodForKey:(UIKey*)key API_AVAILABLE(ios(13.4)) {
+    if (key.modifierFlags & (UIKeyModifierControl | UIKeyModifierCommand | UIKeyModifierAlternate)) return;
+    NSString *characters = key.characters;
+    if (characters.length != 1) return;
+
+    unichar c = [characters characterAtIndex:0];
+    int mode;
+    if ((c >= 0x3131 && c <= 0x318E) || (c >= 0x1100 && c <= 0x11FF) || (c >= 0xAC00 && c <= 0xD7A3)) {
+        mode = 1; // Hangul
+    } else if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+        mode = 2; // English
+    } else {
+        return;   // digits, punctuation, space: the same in both modes
+    }
+
+    static int lastMode = 0;
+    static NSTimeInterval lastLetterTime = 0;
+    NSTimeInterval now = NSProcessInfo.processInfo.systemUptime;
+    BOOL unchanged = mode == lastMode && now - lastLetterTime < 5.0;
+    lastLetterTime = now;
+    if (unchanged) return;
+    lastMode = mode;
+
+    short vk = mode == 1 ? 0x86 : 0x87; // VK_F23 / VK_F24, taken by the PC helper
+    LiSendKeyboardEvent(0x8000 | vk, KEY_ACTION_DOWN, 0);
+    LiSendKeyboardEvent(0x8000 | vk, KEY_ACTION_UP, 0);
+    NSLog(@"[ime] PC input method -> %s", mode == 1 ? "Hangul" : "English");
 }
 
 + (struct KeyEvent)translateKeyEvent:(unichar)inputChar withModifierFlags:(UIKeyModifierFlags)modifierFlags {
