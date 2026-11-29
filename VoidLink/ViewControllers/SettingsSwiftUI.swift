@@ -8348,3 +8348,495 @@ extension SettingsViewController {
 #endif
     }
 }
+
+#if !os(tvOS)
+// MARK: - Single-PC home screen
+
+// Quick settings shown on the single-PC home screen. They change the same values as the
+// settings menu, through its session when the menu is loaded, so neither side overwrites the other.
+extension SettingsSession {
+    static var homeBitrateSteps: [Double] { settingsBitrateTable }
+    static func homeBitrateStepIndex(for kbps: Double) -> Int { settingsBitrateIndex(for: kbps) }
+
+    var homeResolutionTier: Int { itemRegistry.duoResolution.value }
+    var homeFrameRate: Int { itemRegistry.frameRate.value }
+    var homeBitrateKbps: Double { itemRegistry.bitrate.value }
+
+    func applyHomeQuickSettings(resolutionTier: Int?, frameRate: Int?, bitrateKbps: Double?) {
+        if let resolutionTier { itemRegistry.duoResolution.value = resolutionTier }
+        if let frameRate { itemRegistry.frameRate.value = frameRate }
+        if let bitrateKbps { setBitrateSliderPosition(Double(settingsBitrateIndex(for: bitrateKbps))) }
+        persistSettings()
+    }
+}
+
+@objc protocol SingleHostHomeDelegate: AnyObject {
+    func singleHostHomeConnect()
+    /// Sends Wake-on-LAN. Returns false when it could not be sent (the delegate explains why).
+    func singleHostHomeWake() -> Bool
+    func singleHostHomeEndSession()
+    func singleHostHomeSettingsController() -> SettingsViewController?
+}
+
+@available(iOS 17.0, *)
+final class SingleHostHomeModel: ObservableObject {
+    enum Status { case checking, offline, online }
+
+    @Published var hostName = ""
+    @Published var status = Status.checking
+    @Published var paired = true
+    @Published var sessionRunning = false
+    @Published var waking = false
+    @Published var safeInsets = UIEdgeInsets.zero
+    @Published var resolutionTier = 0
+    @Published var frameRate = 60
+    @Published var bitrateIndex: Double = 0
+    var panBlockedFrames: [CGRect] = []
+
+    var frameRateOptions: [Int] {
+        PublicUtils.currentScreen.maximumFramesPerSecond > 62 ? [30, 60, 120] : [30, 60]
+    }
+
+    var bitrateText: String {
+        let steps = SettingsSession.homeBitrateSteps
+        let kbps = steps[min(steps.count - 1, max(0, Int(bitrateIndex.rounded())))]
+        return kbps < 10_000 ? String(format: "%.1f Mbps", kbps / 1000) : String(format: "%.0f Mbps", kbps / 1000)
+    }
+}
+
+private struct HomePanBlockKey: PreferenceKey {
+    static let defaultValue: [CGRect] = []
+    static func reduce(value: inout [CGRect], nextValue: () -> [CGRect]) { value += nextValue() }
+}
+
+@available(iOS 17.0, *)
+struct SingleHostHomeView: View {
+    static let space = "singleHostHome"
+
+    @ObservedObject var model: SingleHostHomeModel
+    let onPrimary: () -> Void
+    let onEndSession: () -> Void
+    let onQuickSettings: (_ tier: Int?, _ frameRate: Int?, _ bitrateKbps: Double?) -> Void
+
+    var body: some View {
+        GeometryReader { proxy in
+            let full = proxy.size
+            let insets = model.safeInsets
+            let safe = CGRect(x: insets.left, y: insets.top,
+                              width: max(0, full.width - insets.left - insets.right),
+                              height: max(0, full.height - insets.top - insets.bottom))
+            ZStack(alignment: .topLeading) {
+                Color(uiColor: ThemeManager.hostViewBackgroundColor)
+                layout(full: full, safe: safe)
+            }
+        }
+        .ignoresSafeArea()
+        .coordinateSpace(name: Self.space)
+        .onPreferenceChange(HomePanBlockKey.self) { frames in model.panBlockedFrames = frames }
+    }
+
+    // Wide (landscape): PC and buttons on one side of the fold, quick settings on the other.
+    // Inner display upright: PC above the fold, controls below it, as the guidelines ask for a
+    // partly folded phone. Folded or any other phone: PC at the top, controls at the bottom.
+    @ViewBuilder
+    private func layout(full: CGSize, safe: CGRect) -> some View {
+        let margin: CGFloat = 20
+        if safe.width > safe.height {
+            let gap: CGFloat = 28
+            let foldX = full.width / 2
+            let top = safe.minY + 16
+            let height = max(0, safe.height - 32)
+            let left = CGRect(x: safe.minX + margin, y: top, width: max(0, foldX - gap - safe.minX - margin), height: height)
+            let right = CGRect(x: foldX + gap, y: top, width: max(0, safe.maxX - margin - foldX - gap), height: height)
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                Spacer(minLength: 16)
+                actionButtons
+            }
+            .frame(width: left.width, height: left.height)
+            .position(x: left.midX, y: left.midY)
+            VStack(spacing: 0) {
+                Spacer(minLength: 0)
+                quickSettings
+            }
+            .frame(width: right.width, height: right.height)
+            .position(x: right.midX, y: right.midY)
+        } else if safe.width >= 560 {
+            let gap: CGFloat = 24
+            let foldY = full.height / 2
+            let top = CGRect(x: safe.minX, y: safe.minY, width: safe.width, height: max(0, foldY - gap - safe.minY))
+            let width = min(safe.width - 2 * margin, 460)
+            let bottom = CGRect(x: safe.midX - width / 2, y: foldY + gap, width: width,
+                                height: max(0, safe.maxY - margin - foldY - gap))
+            hero
+                .frame(width: top.width, height: top.height)
+                .position(x: top.midX, y: top.midY)
+            VStack(spacing: 20) {
+                actionButtons
+                quickSettings
+                Spacer(minLength: 0)
+            }
+            .frame(width: bottom.width, height: bottom.height)
+            .position(x: bottom.midX, y: bottom.midY)
+        } else {
+            let region = CGRect(x: safe.minX + margin, y: safe.minY + 12,
+                                width: max(0, safe.width - 2 * margin), height: max(0, safe.height - 12 - margin))
+            VStack(alignment: .leading, spacing: 0) {
+                header
+                Spacer(minLength: 16)
+                VStack(spacing: 20) {
+                    actionButtons
+                    quickSettings
+                }
+            }
+            .frame(width: region.width, height: region.height)
+            .position(x: region.midX, y: region.midY)
+        }
+    }
+
+    // MARK: PC
+
+    private var header: some View {
+        HStack(spacing: 12) {
+            pcTile(size: 44, symbolSize: 21, cornerRadius: 12)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(verbatim: model.hostName)
+                    .font(.title2.bold())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.7)
+                statusLabel
+            }
+            Spacer(minLength: 0)
+        }
+    }
+
+    private var hero: some View {
+        VStack(spacing: 10) {
+            pcTile(size: 76, symbolSize: 36, cornerRadius: 20)
+            Text(verbatim: model.hostName)
+                .font(.title.bold())
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 20)
+            statusLabel
+        }
+    }
+
+    private func pcTile(size: CGFloat, symbolSize: CGFloat, cornerRadius: CGFloat) -> some View {
+        RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
+            .fill(Color(uiColor: .secondarySystemGroupedBackground))
+            .frame(width: size, height: size)
+            .overlay(
+                Image(systemName: "desktopcomputer")
+                    .font(.system(size: symbolSize, weight: .regular))
+                    .foregroundStyle(model.status == .online ? Color.primary : Color.secondary)
+            )
+    }
+
+    private var statusLabel: some View {
+        let (text, color): (String, Color) = {
+            switch model.status {
+            case .checking: return ("Checking…".localized, .gray)
+            case .offline: return ("Offline".localized, .gray)
+            case .online:
+                if !model.paired { return ("Not Paired".localized, .orange) }
+                return model.sessionRunning ? ("Connected".localized, .blue) : ("Online".localized, .green)
+            }
+        }()
+        return HStack(spacing: 6) {
+            Circle().fill(color).frame(width: 7, height: 7)
+            Text(verbatim: text)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+        }
+    }
+
+    // MARK: Buttons
+
+    private var primaryTitle: String {
+        switch model.status {
+        case .checking: return "Checking…".localized
+        case .offline: return model.waking ? "Waking…".localized : "Wake PC".localized
+        case .online:
+            if !model.paired { return "Pair PC".localized }
+            return model.sessionRunning ? "Resume Stream".localized : "Connect to PC Desktop".localized
+        }
+    }
+
+    private var primarySymbol: String {
+        switch model.status {
+        case .checking: return "ellipsis"
+        case .offline: return "power"
+        case .online: return model.paired ? "play.fill" : "link"
+        }
+    }
+
+    private var primaryDisabled: Bool {
+        model.status == .checking || (model.status == .offline && model.waking)
+    }
+
+    private var actionButtons: some View {
+        VStack(spacing: 10) {
+            Button(action: onPrimary) {
+                HStack(spacing: 8) {
+                    if model.status == .offline && model.waking {
+                        ProgressView()
+                    } else {
+                        Image(systemName: primarySymbol)
+                    }
+                    Text(verbatim: primaryTitle)
+                }
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+            }
+            .modifier(HomeProminentButtonStyle())
+            .controlSize(.extraLarge)
+            .buttonBorderShape(.capsule)
+            .disabled(primaryDisabled)
+
+            Button(action: onEndSession) {
+                Label { Text(verbatim: "End Session".localized) } icon: { Image(systemName: "xmark") }
+                    .font(.body.weight(.medium))
+                    .foregroundStyle(model.sessionRunning ? Color.red : Color.secondary)
+                    .frame(maxWidth: .infinity)
+            }
+            .modifier(HomeGlassButtonStyle())
+            .controlSize(.large)
+            .buttonBorderShape(.capsule)
+            .disabled(!model.sessionRunning)
+        }
+    }
+
+    // MARK: Quick settings
+
+    private var quickSettings: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(verbatim: "Quick Settings".localized)
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+                .padding(.leading, 16)
+            VStack(spacing: 0) {
+                if PublicUtils.isFoldableRAMCached {
+                    settingRow("Resolution".localized) {
+                        Picker("", selection: tierBinding) {
+                            Text(verbatim: "High".localized).tag(0)
+                            Text(verbatim: "Low".localized).tag(1)
+                        }
+                        .pickerStyle(.segmented)
+                        .frame(width: 140)
+                    }
+                    Divider().padding(.leading, 16)
+                }
+                settingRow("Frame Rate".localized) {
+                    Picker("", selection: frameRateBinding) {
+                        ForEach(model.frameRateOptions, id: \.self) { fps in
+                            Text(verbatim: "\(fps)").tag(fps)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .frame(width: model.frameRateOptions.count > 2 ? 160 : 120)
+                }
+                Divider().padding(.leading, 16)
+                VStack(spacing: 8) {
+                    HStack {
+                        Text(verbatim: "Bitrate".localized)
+                        Spacer()
+                        Text(verbatim: model.bitrateText)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                    }
+                    Slider(value: $model.bitrateIndex,
+                           in: 0...Double(max(1, SettingsSession.homeBitrateSteps.count - 1)),
+                           step: 1,
+                           onEditingChanged: { editing in
+                        guard !editing else { return }
+                        let steps = SettingsSession.homeBitrateSteps
+                        let index = min(steps.count - 1, max(0, Int(model.bitrateIndex.rounded())))
+                        onQuickSettings(nil, nil, steps[index])
+                    })
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+            }
+            .background(Color(uiColor: .secondarySystemGroupedBackground),
+                        in: RoundedRectangle(cornerRadius: 24, style: .continuous))
+            .background(
+                GeometryReader { proxy in
+                    Color.clear.preference(key: HomePanBlockKey.self,
+                                           value: [proxy.frame(in: .named(Self.space))])
+                }
+            )
+        }
+    }
+
+    private func settingRow<Control: View>(_ title: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack {
+            Text(verbatim: title)
+            Spacer(minLength: 12)
+            control()
+        }
+        .padding(.horizontal, 16)
+        .frame(minHeight: 52)
+    }
+
+    private var tierBinding: Binding<Int> {
+        Binding(get: { model.resolutionTier },
+                set: { value in
+                    model.resolutionTier = value
+                    onQuickSettings(value, nil, nil)
+                })
+    }
+
+    private var frameRateBinding: Binding<Int> {
+        Binding(get: { model.frameRate },
+                set: { value in
+                    model.frameRate = value
+                    onQuickSettings(nil, value, nil)
+                })
+    }
+}
+
+@available(iOS 17.0, *)
+private struct HomeProminentButtonStyle: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.buttonStyle(.glassProminent)
+        } else {
+            content.buttonStyle(.borderedProminent)
+        }
+    }
+}
+
+@available(iOS 17.0, *)
+private struct HomeGlassButtonStyle: ViewModifier {
+    @ViewBuilder
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.buttonStyle(.glass)
+        } else {
+            content.buttonStyle(.bordered)
+        }
+    }
+}
+
+/// Home screen for a single paired PC: status, connect or wake, end session, and quick settings.
+/// MainFrameViewController shows it in place of the host list when there is exactly one PC.
+@available(iOS 17.0, *)
+@objc(SingleHostHomeViewController)
+final class SingleHostHomeViewController: UIViewController {
+    @objc weak var delegate: SingleHostHomeDelegate?
+
+    private let model = SingleHostHomeModel()
+    private var wakeReset: DispatchWorkItem?
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = ThemeManager.hostViewBackgroundColor
+        let root = SingleHostHomeView(
+            model: model,
+            onPrimary: { [weak self] in self?.primaryTapped() },
+            onEndSession: { [weak self] in self?.delegate?.singleHostHomeEndSession() },
+            onQuickSettings: { [weak self] tier, frameRate, bitrate in
+                self?.applyQuickSettings(tier: tier, frameRate: frameRate, bitrateKbps: bitrate)
+            })
+        let hosting = UIHostingController(rootView: root)
+        hosting.view.backgroundColor = .clear
+        hosting.safeAreaRegions = []
+        addChild(hosting)
+        hosting.view.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(hosting.view)
+        NSLayoutConstraint.activate([
+            hosting.view.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            hosting.view.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            hosting.view.topAnchor.constraint(equalTo: view.topAnchor),
+            hosting.view.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+        hosting.didMove(toParent: self)
+        reloadQuickSettings()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        syncSafeArea()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        syncSafeArea()
+    }
+
+    private func syncSafeArea() {
+        if model.safeInsets != view.safeAreaInsets { model.safeInsets = view.safeAreaInsets }
+    }
+
+    /// status: 0 checking, 1 offline, 2 online.
+    @objc func update(name: String, status: Int, paired: Bool, sessionRunning: Bool) {
+        let newStatus: SingleHostHomeModel.Status = status == 2 ? .online : (status == 1 ? .offline : .checking)
+        if model.hostName != name { model.hostName = name }
+        if model.status != newStatus { model.status = newStatus }
+        if model.paired != paired { model.paired = paired }
+        if model.sessionRunning != sessionRunning { model.sessionRunning = sessionRunning }
+        if newStatus == .online && model.waking { setWaking(false) }
+    }
+
+    @objc func reloadQuickSettings() {
+        if let store = delegate?.singleHostHomeSettingsController()?.swiftUISettingsStore {
+            model.resolutionTier = store.homeResolutionTier
+            model.frameRate = store.homeFrameRate
+            model.bitrateIndex = Double(SettingsSession.homeBitrateStepIndex(for: store.homeBitrateKbps))
+        } else if let settings = DataManager().getSettings() {
+            model.resolutionTier = min(1, max(0, UserDefaults.standard.integer(forKey: DuoResolutionTierDefaultsKey)))
+            model.frameRate = settings.framerate.intValue
+            model.bitrateIndex = Double(SettingsSession.homeBitrateStepIndex(for: settings.bitrate.doubleValue))
+        }
+        if !model.frameRateOptions.contains(model.frameRate) { model.frameRate = 60 }
+    }
+
+    @objc func refreshTheme() {
+        view.backgroundColor = ThemeManager.hostViewBackgroundColor
+        model.objectWillChange.send()
+    }
+
+    /// Point in this view's coordinates. The settings swipe must not start on the quick settings,
+    /// or dragging the bitrate slider would open the menu.
+    @objc func allowsRevealPan(at point: CGPoint) -> Bool {
+        !model.panBlockedFrames.contains { $0.contains(point) }
+    }
+
+    private func primaryTapped() {
+        switch model.status {
+        case .checking:
+            break
+        case .offline:
+            if delegate?.singleHostHomeWake() == true { setWaking(true) }
+        case .online:
+            delegate?.singleHostHomeConnect()
+        }
+    }
+
+    private func setWaking(_ waking: Bool) {
+        wakeReset?.cancel()
+        wakeReset = nil
+        model.waking = waking
+        guard waking else { return }
+        let reset = DispatchWorkItem { [weak self] in self?.model.waking = false }
+        wakeReset = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: reset)
+    }
+
+    private func applyQuickSettings(tier: Int?, frameRate: Int?, bitrateKbps: Double?) {
+        if let store = delegate?.singleHostHomeSettingsController()?.swiftUISettingsStore {
+            store.applyHomeQuickSettings(resolutionTier: tier, frameRate: frameRate, bitrateKbps: bitrateKbps)
+            return
+        }
+        if let tier { UserDefaults.standard.set(tier, forKey: DuoResolutionTierDefaultsKey) }
+        guard frameRate != nil || bitrateKbps != nil else { return }
+        let dataManager = DataManager()
+        guard let settings = dataManager.retrieveSettings() else { return }
+        if let frameRate { settings.framerate = NSNumber(value: frameRate) }
+        if let bitrateKbps { settings.bitrate = NSNumber(value: Int(bitrateKbps.rounded())) }
+        dataManager.saveData()
+    }
+}
+#endif

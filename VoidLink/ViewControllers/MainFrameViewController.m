@@ -55,6 +55,11 @@
 @end
 
 #if TARGET_OS_TV
+#if !TARGET_OS_TV
+@interface MainFrameViewController () <SingleHostHomeDelegate>
+@end
+#endif
+
 @interface MainFrameViewController (TVProfileSelector)
 - (void)openGameProfileSeletorWithAnimated:(bool)animated;
 @end
@@ -116,6 +121,13 @@ static NSArray<UIBarButtonItem *> *VLBarButtonItems(UIBarButtonItem *first, UIBa
     BOOL _openingDeeplinkHost;
     id _controllerDisconnectObserver;
     UIView* _debugGamepadOverlay;
+#if !TARGET_OS_TV
+    UIViewController *_singleHostHome;
+    TemporaryHost *_singleHomeHost;
+    BOOL _singleHostHomeActive;
+    UIImage *_settingsButtonDefaultImage;
+    UIEdgeInsets _settingsButtonDefaultInsets;
+#endif
 
 }
 static NSMutableSet* hostList;
@@ -287,6 +299,13 @@ static NSMutableSet* hostList;
     }
 #endif
 
+#if !TARGET_OS_TV
+    if (_singleHostHomeActive) {
+        self.title = @"";
+        [self applyNavBarAppearance];
+        return;
+    }
+#endif
     if (_selectedHost != nil) {
         self.title = _selectedHost.name;
     }
@@ -313,6 +332,9 @@ static NSMutableSet* hostList;
             NSForegroundColorAttributeName: ThemeManager.textColor // 可选，设置标题颜色
         };*/
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+#if !TARGET_OS_TV
+            if (self->_singleHostHomeActive) return;
+#endif
             self.title = [LocalizationHelper localizedStringForKey:
                           (PublicUtils.isTVOS && self->_hostCollectionVC.items.count>0) ? @"" : @"Hosts" ];
         });
@@ -528,6 +550,9 @@ static NSMutableSet* hostList;
             }
         });
     }
+#if !TARGET_OS_TV
+    [self updateSingleHostHome];
+#endif
 }
 
 - (void) receivedAssetForApp:(TemporaryApp*)app {
@@ -604,6 +629,9 @@ static NSMutableSet* hostList;
     //[self applyNavBarAppearance:navBarAppearance];
     
     [self refreshAppNavigationHighlight];
+#if !TARGET_OS_TV
+    [self updateSingleHostHome];
+#endif
 }
 
 - (void)appButtonTappedForHost:(TemporaryHost *)host{
@@ -1582,6 +1610,9 @@ static NSMutableSet* hostList;
             _profilesButton.sharesBackground = false;
         }
 #endif
+#if !TARGET_OS_TV
+        if (_singleHostHomeActive) self.navigationItem.leftBarButtonItems = nil; else
+#endif
         self.navigationItem.leftBarButtonItems = PublicUtils.isTVOS
         ? VLBarButtonItems(_settingsButton, nil)
         : VLBarButtonItems(_settingsButton, _profilesButton);
@@ -1601,6 +1632,9 @@ static NSMutableSet* hostList;
 #endif
         if(self.revealViewController.isStreaming) self.settingsExpandedInStreamView = true; //notify mainFrameViewContorller that this is a setting expansion in stream view, some settings shall be disabled.
         if (@available(iOS 13.0, *)) [ControllerNavigator setUINavigationDelegate:self.settingsViewController];
+#if !TARGET_OS_TV
+        if (_singleHostHomeActive) self.navigationItem.leftBarButtonItems = nil; else
+#endif
         self.navigationItem.leftBarButtonItems = PublicUtils.isTVOS
         ? VLBarButtonItems(nil, nil)
         : VLBarButtonItems(_profilesButton, nil);
@@ -1636,6 +1670,9 @@ static NSMutableSet* hostList;
     if (position == FrontViewPositionLeft) {
         if (@available(iOS 13.0, *)) [ControllerNavigator persistUINavigationHighlight];
         [self.settingsViewController saveSettings];
+#if !TARGET_OS_TV
+        if (@available(iOS 17.0, *)) [(SingleHostHomeViewController *)_singleHostHome reloadQuickSettings];
+#endif
         _settingsButton.enabled = YES; // make sure these 2 buttons are enabled after closing setting view.
         _upButton.enabled = YES; // here is the select new host button
     }
@@ -2239,6 +2276,9 @@ static NSMutableSet* hostList;
 
 - (void)updateTheme {
     self.view.backgroundColor = ThemeManager.hostViewBackgroundColor;
+#if !TARGET_OS_TV
+    if (@available(iOS 17.0, *)) [(SingleHostHomeViewController *)_singleHostHome refreshTheme];
+#endif
     self.hostCollectionVC.view.backgroundColor = ThemeManager.hostViewBackgroundColor;
     self.collectionView.backgroundColor = ThemeManager.hostViewBackgroundColor;
 
@@ -2678,6 +2718,9 @@ static NSMutableSet* hostList;
     [[self revealViewController] setPrimaryViewController:self];
     self.revealViewController.isStreaming = false; // tell the revealViewController streaming is finished
     [self.hostCollectionVC refreshVisibleHostCards];
+#if !TARGET_OS_TV
+    [self updateSingleHostHome];
+#endif
     if (@available(iOS 13.0, *)) {
         if (ControllerNavigator.uiNavigationDelegate == self ||
             ControllerNavigator.uiNavigationDelegate == self.hostCollectionVC) {
@@ -2842,11 +2885,179 @@ static NSMutableSet* hostList;
     }
 }
 
+#if !TARGET_OS_TV
+#pragma mark - Single-PC home
+
+// The one PC this phone streams from, when exactly one is paired. A USB tunnel entry of the same PC
+// counts once. Saved hosts keep their app list, so they count before pairing is checked again.
+- (TemporaryHost *)singleHostHomeCandidate {
+    TemporaryHost *candidate = nil;
+    NSMutableSet<NSString *> *pcs = [NSMutableSet set];
+    @synchronized (hostList) {
+        for (TemporaryHost *host in hostList) {
+            if (host.pairState != PairStatePaired && host.appList.count == 0) continue;
+            [pcs addObject:host.uuid ?: (host.name ?: @"")];
+            if (candidate == nil || (candidate.usesUSBStreamTunnel && !host.usesUSBStreamTunnel)) candidate = host;
+        }
+    }
+    return pcs.count == 1 ? candidate : nil;
+}
+
+// Shows the single-PC home in place of the host list, or puts the host list back.
+- (void)updateSingleHostHome {
+    if (@available(iOS 17.0, *)) {
+        TemporaryHost *host = self.isViewLoaded && !_enteredAppView ? [self singleHostHomeCandidate] : nil;
+        if (host == nil) {
+            [self hideSingleHostHome];
+            return;
+        }
+        SingleHostHomeViewController *home = (SingleHostHomeViewController *)_singleHostHome;
+        if (home == nil) {
+            home = [[SingleHostHomeViewController alloc] init];
+            home.delegate = self;
+            _singleHostHome = home;
+        }
+        if (home.parentViewController != self) [self addChildViewController:home];
+        if (home.view.superview != self.view) {
+            home.view.translatesAutoresizingMaskIntoConstraints = NO;
+            [self.view addSubview:home.view];
+            [NSLayoutConstraint activateConstraints:@[
+                [home.view.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+                [home.view.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+                [home.view.topAnchor constraintEqualToAnchor:self.view.topAnchor],
+                [home.view.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+            ]];
+            [home didMoveToParentViewController:self];
+        }
+        [self.view bringSubviewToFront:home.view];
+        self.hostCollectionVC.view.hidden = YES;
+        _singleHomeHost = host;
+
+        NSString *game = host.currentGame;
+        BOOL online = host.state == StateOnline;
+        BOOL running = online && game.length > 0 && ![game isEqualToString:@"0"];
+        [home updateWithName:host.name ?: @""
+                      status:online ? 2 : (host.state == StateOffline ? 1 : 0)
+                      paired:host.pairState != PairStateUnpaired
+              sessionRunning:running];
+        if (!_singleHostHomeActive) {
+            _singleHostHomeActive = YES;
+            [home reloadQuickSettings];
+            [self applySingleHostHomeNavigation];
+        }
+    }
+}
+
+- (void)hideSingleHostHome {
+    if (_singleHostHome != nil && _singleHostHome.view.superview != nil) {
+        [_singleHostHome willMoveToParentViewController:nil];
+        [_singleHostHome.view removeFromSuperview];
+        [_singleHostHome removeFromParentViewController];
+    }
+    if (!_singleHostHomeActive) return;
+    _singleHostHomeActive = NO;
+    _singleHomeHost = nil;
+    if (!_enteredAppView) self.hostCollectionVC.view.hidden = NO;
+    [self applySingleHostHomeNavigation];
+}
+
+// The home keeps one navigation item: the settings gear. On iPhone Duo the system places it in
+// the side bar under the status bar (folded, or open in landscape), or top right (open, upright).
+- (void)applySingleHostHomeNavigation {
+    if (_settingsButton == nil) return;
+    if (_singleHostHomeActive) {
+        if (_settingsButtonDefaultImage == nil) {
+            _settingsButtonDefaultImage = _settingsButton.image;
+            _settingsButtonDefaultInsets = _settingsButton.imageInsets;
+        }
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:(PublicUtils.liquidGlassEnabled ? 18 : 22)
+                                                                                              weight:UIImageSymbolWeightMedium];
+        _settingsButton.image = [[UIImage systemImageNamed:@"gearshape" withConfiguration:config] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        _settingsButton.imageInsets = UIEdgeInsetsZero;
+        _settingsButton.accessibilityLabel = [LocalizationHelper localizedStringForKey:@"Settings"];
+        self.navigationItem.leftBarButtonItems = nil;
+        self.navigationItem.rightBarButtonItems = @[_settingsButton];
+        self.title = @"";
+    } else if (_settingsButtonDefaultImage != nil) {
+        _settingsButton.image = _settingsButtonDefaultImage;
+        _settingsButton.imageInsets = _settingsButtonDefaultInsets;
+        _settingsButtonDefaultImage = nil;
+        self.navigationItem.rightBarButtonItems = nil;
+        self.navigationItem.leftBarButtonItems = VLBarButtonItems(_settingsButton, _profilesButton);
+        self.navigationItem.rightBarButtonItems = _enteredAppView ? VLBarButtonItems(_upButton, nil) : [self hostPageRightBarButtonItems];
+        [self updateTitle];
+    }
+}
+
+- (void)singleHostHomeConnect {
+    TemporaryHost *host = _singleHomeHost;
+    if (host == nil || self.revealViewController.isStreaming || host.state != StateOnline) return;
+    if (host.pairState == PairStateUnpaired || host.appList.count == 0) {
+        // Not paired yet, or no app list stored: the usual card flow pairs and loads the apps.
+        [self pairButtonTappedForHost:host];
+        return;
+    }
+    _selectedHost = host;
+    [self updateAppsForHost:host];
+    TemporaryApp *app = [self findRunningApp:host] ?: self.sortedAppList.firstObject;
+    if (app == nil) {
+        [self pairButtonTappedForHost:host];
+        return;
+    }
+    [self closeSettingViewAnimated:NO];
+    [self prepareToStreamApp:app];
+    [self performSegueWithIdentifier:@"createStreamFrame" sender:nil];
+}
+
+- (BOOL)singleHostHomeWake {
+    TemporaryHost *host = _singleHomeHost;
+    if (host == nil) return NO;
+    BOOL hasValidMac = host.mac != nil && ![host.mac isEqualToString:@"00:00:00:00:00:00"];
+    if (!hasValidMac) {
+        [self wakeupButtonTappedForHost:host]; // explains that the PC's MAC address is unknown
+        return NO;
+    }
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        [WakeOnLanManager wakeHost:host];
+    });
+    return YES;
+}
+
+- (void)singleHostHomeEndSession {
+    TemporaryHost *host = _singleHomeHost;
+    if (host == nil) return;
+    TemporaryApp *app = [self findRunningApp:host] ?: [host.appList anyObject];
+    if (app == nil) return;
+    [self quitApp:app completion:^(BOOL success) {
+        [self updateSingleHostHome];
+    }];
+}
+
+- (SettingsViewController *)singleHostHomeSettingsController {
+    UIViewController *rear = self.revealViewController.rearViewController;
+    return [rear isKindOfClass:[SettingsViewController class]] ? (SettingsViewController *)rear : nil;
+}
+
+// Swiping on the quick settings (bitrate slider) must not open the settings menu.
+- (BOOL)revealControllerPanGestureShouldBegin:(SWRevealViewController *)revealController {
+    if (@available(iOS 17.0, *)) {
+        if (_singleHostHomeActive && currentPosition == FrontViewPositionLeft && _singleHostHome.view.window != nil) {
+            CGPoint point = [revealController.panGestureRecognizer locationInView:_singleHostHome.view];
+            return [(SingleHostHomeViewController *)_singleHostHome allowsRevealPanAt:point];
+        }
+    }
+    return YES;
+}
+#endif
+
 - (void) hostCardContentsDidChange:(TemporaryHost*)host {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (![self isStreaming]) {
             [self.hostCollectionVC refreshHostCardForHost:host];
         }
+#if !TARGET_OS_TV
+        [self updateSingleHostHome];
+#endif
     });
 }
 
@@ -2854,6 +3065,7 @@ static NSMutableSet* hostList;
 #if TARGET_OS_TV
     return @[];
 #else
+    if (_singleHostHomeActive && _settingsButton) return @[_settingsButton];
     NSArray<UIBarButtonItem *> *items = VLBarButtonItems(_helpButton, _addHostButton);
     if ([GenericUtils hasTappedUSBWiredStreamingButton] && !_wiredStreamingTipVisible &&
         [USBStreamTunnel detectedHosts].count == 0) return items;
@@ -2990,6 +3202,9 @@ static NSMutableSet* hostList;
     
     // Create or delete host shortcuts as needed
     [self updateHostShortcuts];
+#if !TARGET_OS_TV
+    [self updateSingleHostHome];
+#endif
     
     // Update the title in case we now have a PC
     // [self updateTitle];
