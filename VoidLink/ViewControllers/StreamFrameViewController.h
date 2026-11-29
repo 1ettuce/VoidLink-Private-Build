@@ -60,6 +60,8 @@
 @property (nonatomic, readonly) UIInterfaceOrientationMask streamOrientationMask;
 // Applies the Stream Orientation menu setting (portrait or landscape) to the running stream.
 - (void)applyStreamOrientationPreference;
+// Foldable iPhones: the Stream Resolution tier for this screen and orientation, or CGSizeZero.
++ (CGSize)duoLaunchResolutionForViewSize:(CGSize)viewSize;
 #endif
 
 - (void)updatePreferredDisplayMode:(BOOL)streamActive;

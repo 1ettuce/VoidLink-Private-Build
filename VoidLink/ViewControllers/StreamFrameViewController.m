@@ -2725,18 +2725,52 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [self requestStreamResolutionForViewSize:viewSize];
 }
 
-// iPhone Duo native screens in pixels: folded 1398x2034, unfolded 1878x2670. The host registers
-// the same list in advance (Foundation "resolutions"), so switching between them is a mode change
-// instead of rebuilding its virtual display. Used only when the view has that screen's shape.
+// iPhone Duo stream resolutions, chosen in the menu (Stream Resolution). Native screens in
+// pixels are folded 1398x2034 (6 x 233:339) and unfolded 1878x2670 (6 x 313:445); the smaller
+// tiers are the only even sizes with exactly the same aspect ratio (4/6 and 2/6). The host
+// registers all of them in advance (Foundation "resolutions"), so switching is a mode change
+// instead of rebuilding its virtual display.
+static const int VLDuoFoldedSizes[3][2]   = { {1398, 2034}, {932, 1356}, {466, 678} };
+static const int VLDuoUnfoldedSizes[3][2] = { {1878, 2670}, {1252, 1780}, {626, 890} };
+
+static NSInteger VLDuoResolutionTier(void) {
+    NSInteger tier = [[NSUserDefaults standardUserDefaults] integerForKey:@"duoResolutionTier"];
+    return (tier >= 0 && tier <= 2) ? tier : 0;
+}
+
+// Used only when the view has that screen's shape.
 static BOOL VLPresetResolutionForView(CGSize viewSize, BOOL unfolded, BOOL landscape, int *width, int *height) {
-    const int shortSide = unfolded ? 1878 : 1398;
-    const int longSide = unfolded ? 2670 : 2034;
+    const int *size = unfolded ? VLDuoUnfoldedSizes[VLDuoResolutionTier()] : VLDuoFoldedSizes[VLDuoResolutionTier()];
+    const int shortSide = size[0];
+    const int longSide = size[1];
     double viewAspect = MIN(viewSize.width, viewSize.height) / MAX(viewSize.width, viewSize.height);
     double presetAspect = (double)shortSide / longSide;
     if (fabs(viewAspect - presetAspect) > presetAspect * 0.03) return NO;
     *width = landscape ? longSide : shortSide;
     *height = landscape ? shortSide : longSide;
     return YES;
+}
+
+static BOOL VLStreamOrientationIsLandscape(BOOL unfolded) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (unfolded) {
+        return [defaults objectForKey:@"streamOrientationUnfoldedPreference"] == nil
+            || [defaults integerForKey:@"streamOrientationUnfoldedPreference"] == 1;
+    }
+    return [defaults integerForKey:@"streamOrientationPreference"] == 1;
+}
+
+// Resolution to start a stream with on a foldable iPhone: the chosen tier for the screen the
+// app is on, in the orientation set for that screen. CGSizeZero elsewhere.
++ (CGSize)duoLaunchResolutionForViewSize:(CGSize)viewSize {
+    if (!PublicUtils.isIPhone || !PublicUtils.isFoldableRAMCached) return CGSizeZero;
+    if (viewSize.width < 1 || viewSize.height < 1) return CGSizeZero;
+    BOOL unfolded = viewSize.width * viewSize.height > 450000.0;
+    int width = 0, height = 0;
+    if (!VLPresetResolutionForView(viewSize, unfolded, VLStreamOrientationIsLandscape(unfolded), &width, &height)) {
+        return CGSizeZero;
+    }
+    return CGSizeMake(width, height);
 }
 
 // Foldable iPhones: ask the host for the resolution of the folded or unfolded screen in the

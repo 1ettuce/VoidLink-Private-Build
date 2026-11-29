@@ -21,6 +21,8 @@ let PortraitStreamOffsetDefaultsKey = "portraitStreamVerticalOffset"
 let StreamOrientationDefaultsKey = "streamOrientationPreference"
 /// Foldable iPhones, unfolded screen: 0 = portrait, 1 = landscape (default).
 let StreamOrientationUnfoldedDefaultsKey = "streamOrientationUnfoldedPreference"
+/// Foldable iPhones: stream resolution tier, 0 = full size, 1 = medium, 2 = low (read by StreamFrameViewController).
+let DuoResolutionTierDefaultsKey = "duoResolutionTier"
 
 // Keep raw values stable for existing persisted codec preferences.
 @objc enum TemporarySettingsCodecPreference: Int {

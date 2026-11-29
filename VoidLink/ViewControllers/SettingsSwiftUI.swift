@@ -309,6 +309,7 @@ enum SettingsItemID: String, Hashable, Identifiable {
     // MARK: Video
 
     case resolution = "resolutionSelectorStack"
+    case duoResolution = "duoResolutionStack"
     case customResolution = "customResolutionStack"
     case frameRate = "fpsStack"
     case bitrate = "bitrateStack"
@@ -536,6 +537,7 @@ enum SettingsItemID: String, Hashable, Identifiable {
         case .portraitStreamOffset: return "Portrait Stream Position"
         case .streamOrientation: return PublicUtils.isFoldableRAMCached ? "Orientation (Folded)" : "Stream Orientation"
         case .streamOrientationUnfolded: return "Orientation (Unfolded)"
+        case .duoResolution: return "Stream Resolution"
         case .backgroundSessionTimer: return "Background Session"
         case .appTheme: return "Theme"
         case .optimizeGames: return "Optimize Game Settings"
@@ -1220,6 +1222,7 @@ final class SettingsItemRegistry: ObservableObject {
     // MARK: Video
 
     let resolution = SettingsItemModel<Int>(id: .resolution, value: 0)
+    let duoResolution = SettingsItemModel<Int>(id: .duoResolution, value: 0)
     let usesCustomResolution = SettingsItemModel<Bool>(id: .customResolution, value: false)
     let frameRate = SettingsItemModel<Int>(id: .frameRate, value: 60)
     let bitrate = SettingsItemModel<Double>(id: .bitrate, value: 0)
@@ -1466,6 +1469,7 @@ final class SettingsItemRegistry: ObservableObject {
             portraitStreamOffset.objectWillChange,
             streamOrientation.objectWillChange,
             streamOrientationUnfolded.objectWillChange,
+            duoResolution.objectWillChange,
             backgroundSessionTimer.objectWillChange,
             appTheme.objectWillChange,
             optimizeGames.objectWillChange,
@@ -2027,6 +2031,7 @@ final class SettingsSession: NSObject, ObservableObject {
         itemRegistry.unlockDisplayOrientation.value = snapshot.unlockDisplayOrientation ? 1 : 0
         itemRegistry.portraitStreamOffset.value = min(100, max(-100, snapshot.portraitStreamOffset.doubleValue))
         itemRegistry.streamOrientation.value = UserDefaults.standard.integer(forKey: StreamOrientationDefaultsKey) == 1 ? 1 : 0
+        itemRegistry.duoResolution.value = min(2, max(0, UserDefaults.standard.integer(forKey: DuoResolutionTierDefaultsKey)))
         // The unfolded screen defaults to landscape.
         itemRegistry.streamOrientationUnfolded.value = UserDefaults.standard.object(forKey: StreamOrientationUnfoldedDefaultsKey) == nil
             ? 1 : (UserDefaults.standard.integer(forKey: StreamOrientationUnfoldedDefaultsKey) == 1 ? 1 : 0)
@@ -2069,6 +2074,15 @@ final class SettingsSession: NSObject, ObservableObject {
             UserDefaults.standard.set(true, forKey: streamOrientationFavoriteAddedKey)
             if !loadedFavoriteIdentifiers.contains(SettingsItemID.streamOrientation.rawValue) {
                 loadedFavoriteIdentifiers.insert(SettingsItemID.streamOrientation.rawValue, at: 0)
+            }
+        }
+        // Foldable iPhones: show Stream Resolution among the favorites once.
+        let duoResolutionFavoriteAddedKey = "duoResolutionFavoriteAdded"
+        if PublicUtils.isIPhone, PublicUtils.isFoldableRAMCached,
+           !UserDefaults.standard.bool(forKey: duoResolutionFavoriteAddedKey) {
+            UserDefaults.standard.set(true, forKey: duoResolutionFavoriteAddedKey)
+            if !loadedFavoriteIdentifiers.contains(SettingsItemID.duoResolution.rawValue) {
+                loadedFavoriteIdentifiers.insert(SettingsItemID.duoResolution.rawValue, at: 0)
             }
         }
         // Foldable iPhones: put the unfolded-screen orientation right after it, once.
@@ -2514,6 +2528,21 @@ final class SettingsSession: NSObject, ObservableObject {
     var videoSettingsCatalog: [SettingsItemDescriptor] {
         [
             pickerItem(
+                \.duoResolution,
+                options: { $0.duoResolutionOptions },
+                distribution: .equal,
+                isAvailable: !PublicUtils.isTVOS && PublicUtils.isIPhone && PublicUtils.isFoldableRAMCached,
+                dynamicText: { $0.duoResolutionText },
+                onValueChanged: { session in
+                    // Saved right away: the running stream switches to the new size at once.
+                    UserDefaults.standard.set(session.itemRegistry.duoResolution.value, forKey: DuoResolutionTierDefaultsKey)
+#if !os(tvOS)
+                    guard session.isStreaming else { return }
+                    StreamFrameViewController.sharedInstance()?.applyStreamOrientationPreference()
+#endif
+                }
+            ),
+            pickerItem(
                 \.resolution,
                 setValue: { session, model, newValue in
                         guard session.resolutionOptions.first(where: { $0.value == newValue })?.isEnabled == true else { return }
@@ -2524,6 +2553,7 @@ final class SettingsSession: NSObject, ObservableObject {
                 },
                 options: { $0.resolutionOptions },
                 distribution: .proportionalToContent,
+                isAvailable: !PublicUtils.isFoldableRAMCached, // Stream Resolution replaces it there
                 isVisible: { !$0.isStreaming },
                 dynamicText: { $0.resolutionText }
             ),
@@ -2532,7 +2562,7 @@ final class SettingsSession: NSObject, ObservableObject {
                 setValue: { session, _, newValue in
                     session.setCustomResolution(newValue)
                 },
-                isAvailable: !PublicUtils.isTVOS,
+                isAvailable: !PublicUtils.isTVOS && !PublicUtils.isFoldableRAMCached,
                 isVisible: { !$0.isStreaming }
             ),
             pickerItem(
@@ -3607,6 +3637,22 @@ final class SettingsSession: NSObject, ObservableObject {
         return options
     }
     
+    var duoResolutionOptions: [SettingsPickerOption<Int>] {
+        [
+            SettingsPickerOption(value: 0, title: "Full Size".localized),
+            SettingsPickerOption(value: 1, title: "Medium".localized),
+            SettingsPickerOption(value: 2, title: "Low".localized),
+        ]
+    }
+
+    /// Sizes of the selected tier, e.g. "Folded 932×1356 · Unfolded 1252×1780".
+    var duoResolutionText: String {
+        let folded = ["1398×2034", "932×1356", "466×678"]
+        let unfolded = ["1878×2670", "1252×1780", "626×890"]
+        let tier = min(2, max(0, itemRegistry.duoResolution.value))
+        return "\("Folded".localized) \(folded[tier]) · \("Unfolded".localized) \(unfolded[tier])"
+    }
+
     var streamOrientationOptions: [SettingsPickerOption<Int>] {
         [
             SettingsPickerOption(value: 0, title: "Portrait".localized),
@@ -5101,6 +5147,7 @@ final class SettingsSession: NSObject, ObservableObject {
         UserDefaults.standard.set(itemRegistry.portraitStreamOffset.value.rounded(), forKey: PortraitStreamOffsetDefaultsKey)
         UserDefaults.standard.set(itemRegistry.streamOrientation.value, forKey: StreamOrientationDefaultsKey)
         UserDefaults.standard.set(itemRegistry.streamOrientationUnfolded.value, forKey: StreamOrientationUnfoldedDefaultsKey)
+        UserDefaults.standard.set(itemRegistry.duoResolution.value, forKey: DuoResolutionTierDefaultsKey)
 
         // MARK: Controller
 

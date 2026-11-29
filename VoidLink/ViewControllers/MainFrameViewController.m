@@ -1113,6 +1113,16 @@ static NSMutableSet* hostList;
     
     _streamConfig.height = streamSettings.height.intValue;
     _streamConfig.width = streamSettings.width.intValue;
+#if !TARGET_OS_TV
+    // Foldable iPhones (iPhone Duo): the Stream Resolution tier replaces the resolution setting.
+    if (self.view.window != nil) {
+        CGSize duoSize = [StreamFrameViewController duoLaunchResolutionForViewSize:self.view.window.bounds.size];
+        if (duoSize.width > 0) {
+            _streamConfig.width = (int)duoSize.width;
+            _streamConfig.height = (int)duoSize.height;
+        }
+    }
+#endif
     
     NSLog(@"saveSettings.width %d, %d", _streamConfig.width, _streamConfig.height);
 #if TARGET_OS_TV
