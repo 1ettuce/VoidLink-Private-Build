@@ -8265,6 +8265,8 @@ extension SettingsSession {
     func singleHostHomeWake() -> Bool
     func singleHostHomeEndSession()
     func singleHostHomeSettingsController() -> SettingsViewController?
+    /// Opens VoidLink's settings screen for this PC (display, clipboard, EasyTier, addresses).
+    func singleHostHomeOpenHostSettings()
 }
 
 @available(iOS 17.0, *)
@@ -8305,6 +8307,7 @@ struct SingleHostHomeView: View {
     @ObservedObject var model: SingleHostHomeModel
     let onPrimary: () -> Void
     let onEndSession: () -> Void
+    let onHostSettings: () -> Void
     let onQuickSettings: (_ tier: Int?, _ frameRate: Int?, _ bitrateKbps: Double?) -> Void
 
     var body: some View {
@@ -8546,6 +8549,21 @@ struct SingleHostHomeView: View {
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
+                Divider().padding(.leading, 16)
+                Button(action: onHostSettings) {
+                    HStack {
+                        Text(verbatim: "PC Settings".localized)
+                            .foregroundStyle(Color.primary)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: 52)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
             .background(Color(uiColor: .secondarySystemGroupedBackground),
                         in: RoundedRectangle(cornerRadius: 24, style: .continuous))
@@ -8626,6 +8644,7 @@ final class SingleHostHomeViewController: UIViewController {
             model: model,
             onPrimary: { [weak self] in self?.primaryTapped() },
             onEndSession: { [weak self] in self?.delegate?.singleHostHomeEndSession() },
+            onHostSettings: { [weak self] in self?.delegate?.singleHostHomeOpenHostSettings() },
             onQuickSettings: { [weak self] tier, frameRate, bitrate in
                 self?.applyQuickSettings(tier: tier, frameRate: frameRate, bitrateKbps: bitrate)
             })

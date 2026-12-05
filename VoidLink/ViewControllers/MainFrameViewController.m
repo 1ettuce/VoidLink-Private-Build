@@ -3167,6 +3167,14 @@ static NSMutableSet* hostList;
     }];
 }
 
+- (void)singleHostHomeOpenHostSettings {
+    TemporaryHost *host = _singleHomeHost;
+    if (host == nil || self.presentedViewController) return;
+    if (@available(iOS 14.0, *)) {
+        [HostSettingsSwiftUI presentForHost:host address:host.activeAddress from:self afterMenu:nil];
+    }
+}
+
 - (SettingsViewController *)singleHostHomeSettingsController {
     UIViewController *rear = self.revealViewController.rearViewController;
     return [rear isKindOfClass:[SettingsViewController class]] ? (SettingsViewController *)rear : nil;
