@@ -83,6 +83,7 @@ static NSArray<UIBarButtonItem *> *VLBarButtonItems(UIBarButtonItem *first, UIBa
     BOOL _wiredStreamingTipVisible;
 #endif
     UIBarButtonItem* _upButton;
+    UIBarButtonItem* _hostSettingsButton;
     NSArray<NSLayoutConstraint *> *_appCollectionSafeAreaConstraints;
     UIViewAutoresizing _appCollectionOriginalAutoresizingMask;
     BOOL _appCollectionOriginalTranslatesAutoresizingMask;
@@ -91,6 +92,11 @@ static NSArray<UIBarButtonItem *> *VLBarButtonItems(UIBarButtonItem *first, UIBa
 #endif
     BOOL _profilesButtonUsesCompactSymbol;
 
+#if !TARGET_OS_TV
+    NSUUID *_etStreamPreparation;
+    NSUUID *_etPairPreparation;
+#endif
+    VLHostDiscoveryTitleAnimator *_discoveryTitleAnimator;
     UILabel* hostViewTitleLabel;
     //CGFloat recordedScreenWidth;
     NSOperationQueue* _opQueue;
@@ -301,17 +307,20 @@ static NSMutableSet* hostList;
 
 #if !TARGET_OS_TV
     if (_singleHostHomeActive) {
+        [_discoveryTitleAnimator setTitle:@"" animated:NO];
         self.title = @"";
         [self applyNavBarAppearance];
         return;
     }
 #endif
+    NSString *title;
+    BOOL animate = NO;
     if (_selectedHost != nil) {
-        self.title = _selectedHost.name;
+        title = _selectedHost.name;
     }
     else if ([hostList count] == 0) {
 
-        self.title = [LocalizationHelper localizedStringForKey: @"Searching for PCs on your network..."] ;
+        title = [LocalizationHelper localizedStringForKey: @"Searching for PCs on your network..."] ;
     }
     else {
 #if !TARGET_OS_TV
@@ -331,17 +340,34 @@ static NSMutableSet* hostList;
             NSFontAttributeName: [UIFont systemFontOfSize:24 weight:UIFontWeightSemibold],
             NSForegroundColorAttributeName: ThemeManager.textColor // 可选，设置标题颜色
         };*/
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-#if !TARGET_OS_TV
-            if (self->_singleHostHomeActive) return;
-#endif
-            self.title = [LocalizationHelper localizedStringForKey:
-                          (PublicUtils.isTVOS && self->_hostCollectionVC.items.count>0) ? @"" : @"Hosts" ];
-        });
-        //self.title = nil;
+        title = [LocalizationHelper localizedStringForKey:
+                      (PublicUtils.isTVOS && self->_hostCollectionVC.items.count>0) ? @"" : @"Hosts" ];
+        //title = nil;
     }
+#if !TARGET_OS_TV
+    if (!_selectedHost && [EasyTierNetworkManager shared].discoveryTitle.length) {
+        title = [EasyTierNetworkManager shared].discoveryTitle;
+    }
+#endif
+    animate = !_selectedHost && ([title hasSuffix:@"..."] || [title hasSuffix:@"…"]);
+    if (!_discoveryTitleAnimator) {
+        _discoveryTitleAnimator = [[VLHostDiscoveryTitleAnimator alloc] initWithController:self];
+    }
+    [_discoveryTitleAnimator setTitle:title animated:animate];
     [self applyNavBarAppearance];
 }
+
+#if !TARGET_OS_TV
+- (void)easyTierDiscoveryProgressChanged:(NSNotification *)notification {
+    if (_selectedHost) return;
+    NSString *title = [EasyTierNetworkManager shared].discoveryTitle;
+    if (!title.length) {
+        title = [LocalizationHelper localizedStringForKey:hostList.count == 0 ?
+                 @"Searching for PCs on your network..." : @"Hosts"];
+    }
+    if (![_discoveryTitleAnimator.baseTitle isEqualToString:title]) [self updateTitle];
+}
+#endif
 
 - (void)alreadyPaired {
     BOOL usingCachedAppList = false;
@@ -615,7 +641,8 @@ static NSMutableSet* hostList;
     // [self.collectionView setContentOffset:CGPointZero animated:NO];
     
     [self attachWaterMark];
-    self.navigationItem.rightBarButtonItems = VLBarButtonItems(PublicUtils.tvOS26Aavailable || !PublicUtils.isTVOS ? _upButton : nil, nil);
+    self.navigationItem.rightBarButtonItems = PublicUtils.isTVOS
+        ? VLBarButtonItems(_upButton, nil) : VLBarButtonItems(_upButton, _hostSettingsButton);
     self.revealViewController.mainFrameIsInHostView = false;
     // [self disableNavigation];
     [self updateTitle];
@@ -677,6 +704,9 @@ static NSMutableSet* hostList;
 }
 
 - (void)pairButtonTappedForHost:(TemporaryHost *)host{
+#if !TARGET_OS_TV
+    if (!_etPairPreparation) _etPairPreparation = [[EasyTierNetworkManager shared] beginCriticalActivity:@"pair_preparation"];
+#endif
     _selectedHost = host;
     [self showLoadingFrame: ^{
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
@@ -794,6 +824,9 @@ static NSMutableSet* hostList;
                     [self->_discMan stopDiscoveryBlocking];
                     PairManager* pMan = [[PairManager alloc] initWithManager:hMan clientCert:self->_clientCert callback:self];
                     if (host.usesUSBStreamTunnel) pMan.expectedHostUUID = host.uuid;
+#if !TARGET_OS_TV
+                    if ([[EasyTierNetworkManager shared] isEasyTierAddress:host.activeAddress]) pMan.expectedHostUUID = host.uuid;
+#endif
                     [self->_opQueue addOperation:pMan];
 
             }
@@ -930,6 +963,15 @@ static NSMutableSet* hostList;
     }
     
     UIAlertController* longClickAlert = [UIAlertController alertControllerWithTitle:host.name message:message preferredStyle:UIAlertControllerStyleActionSheet];
+    UIViewController *presenter = [self activeViewController];
+
+    if (@available(iOS 14.0, tvOS 14.0, *)) {
+        __weak UIAlertController *hostMenu = longClickAlert;
+        __weak UIViewController *hostMenuPresenter = presenter;
+        [longClickAlert addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Host Settings"] style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [HostSettingsSwiftUI presentForHost:host address:hostAddress from:hostMenuPresenter afterMenu:hostMenu];
+        }]];
+    }
 
     if (host.state != StateOnline) {
         [longClickAlert addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Wake PC"] style:UIAlertActionStyleDefault handler:^(UIAlertAction* action){
@@ -1002,6 +1044,9 @@ static NSMutableSet* hostList;
         [DeeplinkCoordinator addLinkActionTo:longClickAlert presenter:self host:host appID:nil];
     }
     [longClickAlert addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Remove Host"] style:UIAlertActionStyleDestructive handler:^(UIAlertAction* action) {   // host removed here
+#if !TARGET_OS_TV
+        [[EasyTierNetworkManager shared] suppressHostUUID:host.uuid];
+#endif
         [self->_discMan removeHostFromDiscovery:host];
         [self.hostCollectionVC removeHost:host];
         DataManager* dataMan = [[DataManager alloc] init];
@@ -1021,7 +1066,7 @@ static NSMutableSet* hostList;
     longClickAlert.popoverPresentationController.sourceView = view;
     
     longClickAlert.popoverPresentationController.sourceRect = CGRectMake(view.bounds.size.width / 2.0, view.bounds.size.height / 2.0, 1.0, 1.0); // center of the view
-    [[self activeViewController] presentViewController:longClickAlert animated:YES completion:nil];
+    [presenter presentViewController:longClickAlert animated:YES completion:nil];
 }
 
 - (void) addHostTapped {
@@ -1045,9 +1090,16 @@ static NSMutableSet* hostList;
         }
     }];
 
-    [alertController addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Cancel"]
-                                                        style:UIAlertActionStyleCancel
-                                                      handler:nil]];
+#if !TARGET_OS_TV
+    if (@available(iOS 15.0, *)) {
+        [alertController addAction:[UIAlertAction actionWithTitle:@"添加 ET 网络" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+            [EasyTierNetworksViewController presentFrom:self];
+        }]];
+    } else {
+        [alertController addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Cancel"]
+                                                         style:UIAlertActionStyleCancel handler:nil]];
+    }
+#endif
 
     [alertController addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"Ok"]
                                                         style:UIAlertActionStyleDefault
@@ -1099,6 +1151,9 @@ static NSMutableSet* hostList;
 }
 
 - (void) prepareToStreamApp:(TemporaryApp *)app {
+#if !TARGET_OS_TV
+    if (!_etStreamPreparation) _etStreamPreparation = [[EasyTierNetworkManager shared] beginCriticalActivity:@"stream_preparation"];
+#endif
     
     self.navigationController.navigationBar.hidden = true;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -1110,7 +1165,13 @@ static NSMutableSet* hostList;
     self.revealViewController.isStreaming = true; // tell the revealViewController streaming is started.
     _streamConfig = [[StreamConfiguration alloc] init];
     _streamConfig.host = app.host.activeAddress;
+#if !TARGET_OS_TV
+    if ([[EasyTierNetworkManager shared] isEasyTierAddress:_streamConfig.host]) {
+        _streamConfig.easyTierEndpoint = _streamConfig.host;
+    }
+#endif
     _streamConfig.hostUUID = app.host.uuid;
+    [[[DataManager alloc] init] applyHostDisplaySettingsToStream:_streamConfig host:app.host];
     _streamConfig.usbTunnelSessionID = app.host.usbTunnelSessionID;
     _streamConfig.usesUSBStreamTunnel = app.host.usesUSBStreamTunnel;
     _streamConfig.httpsPort = app.host.httpsPort;
@@ -1118,10 +1179,10 @@ static NSMutableSet* hostList;
     _streamConfig.appName = app.name;
     _streamConfig.serverCert = app.host.serverCert;
     _streamConfig.serverCodecModeSupport = app.host.serverCodecModeSupport;
-    [self reloadStreamConfig];
+    [self reloadStreamConfig:app];
 }
 
-- (void) reloadStreamConfig {
+- (void) reloadStreamConfig:(TemporaryApp *)app {
     DataManager* dataMan = [[DataManager alloc] init];
     TemporarySettings* streamSettings = [dataMan getSettings];
     [VideoDecoderRenderer setFrameInterpolationEnabled: streamSettings.framePacingMode.intValue == FramePacingModeInterpolation];
@@ -1139,20 +1200,33 @@ static NSMutableSet* hostList;
         }
     }
     
-    _streamConfig.height = streamSettings.height.intValue;
-    _streamConfig.width = streamSettings.width.intValue;
-#if !TARGET_OS_TV
-    // Foldable iPhones (iPhone Duo): the Stream Resolution tier replaces the resolution setting.
-    if (self.view.window != nil) {
-        CGSize duoSize = [StreamFrameViewController duoLaunchResolutionForViewSize:self.view.window.bounds.size];
-        if (duoSize.width > 0) {
-            _streamConfig.width = (int)duoSize.width;
-            _streamConfig.height = (int)duoSize.height;
+    if(app){
+        _streamConfig.height = streamSettings.height.intValue;
+        _streamConfig.width = streamSettings.width.intValue;
+        
+        NSArray<HostCustomResolution *> *hostResolutions = app.host.customResolutions;
+        NSInteger selectedResolutionIndex = app.host.selectedResolutionIndex;
+        if (selectedResolutionIndex >= 0 && selectedResolutionIndex < hostResolutions.count) {
+            CMVideoDimensions resolution = hostResolutions[selectedResolutionIndex].dimensions;
+            if (resolution.width > 0 && resolution.height > 0) {
+                _streamConfig.width = resolution.width;
+                _streamConfig.height = resolution.height;
+            }
         }
-    }
+        
+#if !TARGET_OS_TV
+        // Foldable iPhones (iPhone Duo): the Stream Resolution tier replaces the resolution setting.
+        if (self.view.window != nil) {
+            CGSize duoSize = [StreamFrameViewController duoLaunchResolutionForViewSize:self.view.window.bounds.size];
+            if (duoSize.width > 0) {
+                _streamConfig.width = (int)duoSize.width;
+                _streamConfig.height = (int)duoSize.height;
+            }
+        }
 #endif
+        NSLog(@"target resolution %d, %d", _streamConfig.width, _streamConfig.height);
+    }
     
-    NSLog(@"saveSettings.width %d, %d", _streamConfig.width, _streamConfig.height);
 #if TARGET_OS_TV
     // Don't allow streaming 4K on the Apple TV HD
     struct utsname systemInfo;
@@ -1287,12 +1361,7 @@ static NSMutableSet* hostList;
     if (host.usesUSBStreamTunnel) {
         bitrateKbps = MIN(bitrateKbps, (NSInteger)USBStreamMaxBitrateKbps);
     }
-    HttpManager* hMan = [[HttpManager alloc] initWithHost:host];
-    HttpResponse* bitrateResponse = [[HttpResponse alloc] init];
-    HttpRequest* bitrateRequest = [HttpRequest requestForResponse: bitrateResponse withUrlRequest:[hMan newBirateRequest:bitrateKbps forClient:@"unknown"]];
-    [hMan executeRequestSynchronously:bitrateRequest];
-    NSLog(@"bitrate request status code: %ld", (long)bitrateResponse.statusCode);
-    return bitrateResponse.statusCode;
+    return [FoundationSunUtils requestBitrateForHost:host bitrate:bitrateKbps clientName:@"unknown"];
 }
 
 - (HttpResponse* )requestToQuitApp:(TemporaryApp* )app{
@@ -1350,12 +1419,21 @@ static NSMutableSet* hostList;
 }
 
 - (void)quitApp:(TemporaryApp *)app completion:(void (^)(BOOL))completion {
+    [self quitApp:app showLoadingFrame:YES completion:completion];
+}
+
+- (void)quitApp:(TemporaryApp *)app showLoadingFrame:(BOOL)showLoadingFrame completion:(void (^)(BOOL))completion {
     if (!app) { completion(NO); return; }
-    [self showLoadingFrame:^{
+    void (^quit)(void) = ^{
         dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
             HttpResponse *response = [self requestToQuitApp:app];
             dispatch_async(dispatch_get_main_queue(), ^{
                 BOOL success = response.statusCode == 200;
+                // Host settings owns its inline progress and failure presentation.
+                if (!showLoadingFrame) {
+                    completion(success);
+                    return;
+                }
                 [self hideLoadingFrame:^{
                     if (!success) {
                         [self updateAppsForHost:app.host];
@@ -1369,7 +1447,9 @@ static NSMutableSet* hostList;
                 }];
             });
         });
-    }];
+    };
+    if (showLoadingFrame) [self showLoadingFrame:quit];
+    else quit();
 }
 
 - (void)quitLaunchedApp {
@@ -1705,6 +1785,10 @@ static NSMutableSet* hostList;
 }
 
 - (void) hideLoadingFrame:(void (^)(void))completion {
+#if !TARGET_OS_TV
+    [[EasyTierNetworkManager shared] endCriticalActivity:_etPairPreparation];
+    _etPairPreparation = nil;
+#endif
     [self enableNavigation];
     [_loadingFrame dismissLoadingFrame:completion];
 }
@@ -1992,9 +2076,9 @@ static NSMutableSet* hostList;
     // button.tintColor = UIColor.whiteColor;
     // [button setTitleColor:button.tintColor forState:UIControlStateNormal];
 
-    // 设置按下时的 tintColor（变灰或淡）
-    UIColor *highlightColor = ThemeManager.textColorGray;
-    [button setTitleColor:highlightColor forState:UIControlStateHighlighted];
+    // Keep navigation-button text at its theme color while pressed or behind a modal.
+    button.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+    [button setTitleColor:button.tintColor forState:UIControlStateHighlighted];
     button.adjustsImageWhenHighlighted = YES; // 图标自动变淡
 
     // 手动设定大小（如图中大约宽118高40）
@@ -2087,33 +2171,47 @@ static NSMutableSet* hostList;
 #endif
 }
 
+- (void)hostSettingsButtonTapped {
+    if (![self isInAppView] || !_selectedHost || self.presentedViewController) return;
+    if (@available(iOS 14.0, tvOS 14.0, *)) {
+        [HostSettingsSwiftUI presentForHost:_selectedHost address:_selectedHost.activeAddress from:self afterMenu:nil];
+    }
+}
+
 - (void)applyThemeToNavigationButton:(UIBarButtonItem *)barButtonItem {
     if (!barButtonItem) return;
 
-    barButtonItem.tintColor = ThemeManager.appPrimaryColor;
-
-    if (@available(iOS 13.0, *)) {
-        UIUserInterfaceStyle style = ThemeManager.overrideUserInterfaceStyle;
-        UIView *customView = barButtonItem.customView;
-        customView.overrideUserInterfaceStyle = style;
-
-        if ([customView isKindOfClass:UIButton.class]) {
-            UIButton *button = (UIButton *)customView;
-            button.tintColor = ThemeManager.appPrimaryColor;
-            [button setTitleColor:button.tintColor forState:UIControlStateNormal];
-            [button setTitleColor:ThemeManager.textColorGray forState:UIControlStateHighlighted];
-        }
+    UIColor *foregroundColor = ThemeManager.appPrimaryColor;
+    UIView *customView = barButtonItem.customView;
+    if (barButtonItem == _addHostButton) {
+        foregroundColor = PublicUtils.liquidGlassEnabled ? ThemeManager.appPrimaryColor : UIColor.whiteColor;
+        customView.backgroundColor = PublicUtils.liquidGlassEnabled ? UIColor.clearColor : ThemeManager.appPrimaryColor;
+    }
+    barButtonItem.tintColor = foregroundColor;
+    // Preserve existing font attributes (for example, the USB button's custom font).
+    for (NSNumber *stateValue in @[@(UIControlStateNormal), @(UIControlStateHighlighted)]) {
+        UIControlState state = stateValue.unsignedIntegerValue;
+        NSMutableDictionary *attributes = [[barButtonItem titleTextAttributesForState:state] mutableCopy];
+        if (!attributes) attributes = [NSMutableDictionary dictionary];
+        attributes[NSForegroundColorAttributeName] = foregroundColor;
+        [barButtonItem setTitleTextAttributes:attributes forState:state];
     }
 
-    if (barButtonItem == _addHostButton && [barButtonItem.customView isKindOfClass:UIButton.class]) {
-        UIButton *button = (UIButton *)barButtonItem.customView;
-        button.backgroundColor = PublicUtils.liquidGlassEnabled ? UIColor.clearColor : ThemeManager.appPrimaryColor;
-        button.tintColor = PublicUtils.liquidGlassEnabled ? ThemeManager.appPrimaryColor : UIColor.whiteColor;
-        [button setTitleColor:button.tintColor forState:UIControlStateNormal];
+    if (@available(iOS 13.0, *)) {
+        customView.overrideUserInterfaceStyle = ThemeManager.overrideUserInterfaceStyle;
+    }
+    customView.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+    if ([customView isKindOfClass:UIButton.class]) {
+        UIButton *button = (UIButton *)customView;
+        button.tintColor = foregroundColor;
+        button.titleLabel.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
+        [button setTitleColor:foregroundColor forState:UIControlStateNormal];
+        [button setTitleColor:foregroundColor forState:UIControlStateHighlighted];
     }
 }
 
 - (void)applyThemeToNavigationControls {
+    self.navigationController.navigationBar.tintAdjustmentMode = UIViewTintAdjustmentModeNormal;
     if (@available(iOS 13.0, *)) {
         UIUserInterfaceStyle style = ThemeManager.overrideUserInterfaceStyle;
         self.overrideUserInterfaceStyle = style;
@@ -2132,6 +2230,7 @@ static NSMutableSet* hostList;
     if (_addHostButton) [barButtonItems addObject:_addHostButton];
     if (_helpButton) [barButtonItems addObject:_helpButton];
     if (_upButton) [barButtonItems addObject:_upButton];
+    if (_hostSettingsButton) [barButtonItems addObject:_hostSettingsButton];
 
     for (UIBarButtonItem *barButtonItem in barButtonItems) {
         [self applyThemeToNavigationButton:barButtonItem];
@@ -2243,12 +2342,29 @@ static NSMutableSet* hostList;
         [_profilesButton setTitle:[LocalizationHelper localizedStringForKey:@"Game Profile"]];
     }
     
+    if (!_hostSettingsButton) {
+        _hostSettingsButton = [[UIBarButtonItem alloc] initWithTitle:[LocalizationHelper localizedStringForKey:@"Host Settings"]
+                                                            style:UIBarButtonItemStylePlain
+                                                           target:self
+                                                           action:@selector(hostSettingsButtonTapped)];
+    }
+    _hostSettingsButton.accessibilityLabel = [LocalizationHelper localizedStringForKey:@"Host Settings"];
+    if (@available(iOS 13.0, tvOS 13.0, *)) {
+        UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:PublicUtils.liquidGlassEnabled ? 18 : 21
+                                                                                             weight:UIImageSymbolWeightRegular];
+        _hostSettingsButton.title = nil;
+        _hostSettingsButton.image = [[UIImage systemImageNamed:@"gear" withConfiguration:config] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        _hostSettingsButton.imageInsets = PublicUtils.liquidGlassEnabled ? UIEdgeInsetsMake(0, 0, 0.5, 0.8) : UIEdgeInsetsMake(10, 10, 0, 0);
+        _hostSettingsButton.tintColor = ThemeManager.appPrimaryColor;
+    }
+
 #if !TARGET_OS_TV
     if (@available(iOS 26.0, *)) {
         _settingsButton.sharesBackground = false;
         _profilesButton.sharesBackground = false;
         _addHostButton.sharesBackground = false;
         _helpButton.sharesBackground = false;
+        _hostSettingsButton.sharesBackground = false;
      }
 #endif
 
@@ -2435,6 +2551,9 @@ static NSMutableSet* hostList;
     [self retrieveSavedHosts];
 
     _discMan = [[DiscoveryManager alloc] initWithHosts:[hostList allObjects] andCallback:self];
+#if !TARGET_OS_TV
+    [[EasyTierNetworkManager shared] attachDiscovery:_discMan];
+#endif
 
 
     //if([SettingsViewController isLandscapeNow] != _streamConfig.width > _streamConfig.height)
@@ -2702,6 +2821,11 @@ static NSMutableSet* hostList;
 - (void)viewDidAppear:(BOOL)animated
 {
     [super viewDidAppear:NO];
+#if !TARGET_OS_TV
+    // StreamManager and Connection retain their own protection through cleanup.
+    [[EasyTierNetworkManager shared] endCriticalActivity:_etStreamPreparation];
+    _etStreamPreparation = nil;
+#endif
     [self refreshAppCollectionLayout];
 
     _viewJustAppeared = true;
@@ -2775,6 +2899,7 @@ static NSMutableSet* hostList;
         ControllerNavigator.localRadialMenuButton = (ControllerElement)settings.localRadialMenuButton.intValue;
         ControllerNavigator.customPositionForLocalRadialMenuButton = (ControllerElementPosition)settings.customLocalRadialMenuButtonPosition.intValue;
         ControllerNavigator.customPositionForStreamingRadialMenuButton = (ControllerElementPosition)settings.customStreamingRadialMenuButtonPosition.intValue;
+        ControllerNavigator.enableStreamingControllerNavigation = settings.enableStreamingControllerNavigation;
         ControllerNavigator.streamingRadialMenuButton = (ControllerElement)settings.streamingRadialMenuButton.intValue;
         ControllerNavigator.streamingRadialMenuDelay = (NSTimeInterval)settings.streamingRadialMenuDelay.floatValue;
         ControllerNavigator.controllerMouseStick = (ControllerElement)settings.controllerMouseStick.intValue;
@@ -2797,6 +2922,7 @@ static NSMutableSet* hostList;
 
 - (void)viewWillDisappear:(BOOL)animated{
     [super viewWillDisappear:animated];
+    [_discoveryTitleAnimator pause];
     [_deeplinkCoordinator viewWillLeave];
     [_foregroundHostUpdateTimer invalidate];
     _foregroundHostUpdateTimer = nil;
@@ -2805,6 +2931,13 @@ static NSMutableSet* hostList;
 - (void)viewWillAppear:(BOOL)animated
 {
     [super viewWillAppear:NO];
+#if !TARGET_OS_TV
+    [[NSNotificationCenter defaultCenter] removeObserver:self name:[EasyTierNetworkManager changedNotification] object:nil];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(easyTierDiscoveryProgressChanged:)
+        name:[EasyTierNetworkManager changedNotification] object:nil];
+#endif
+    [self updateTitle];
+    [_discoveryTitleAnimator resume];
 
     // StreamFrameViewController hides the navigation bar. Restore it before
     // rebuilding the collection views so their first layout uses final safe-area geometry.
@@ -2869,6 +3002,7 @@ static NSMutableSet* hostList;
         
         // Initialize the non-persistent host state
         for (TemporaryHost* host in hostList) {
+            Log(LOG_I, @"[HostIdentity][saved] hostName=%@ uuid=%@", host.name, host.uuid);
             if (host.activeAddress == nil) {
                 host.activeAddress = host.localAddress;
             }
@@ -3066,7 +3200,7 @@ static NSMutableSet* hostList;
     return @[];
 #else
     if (_singleHostHomeActive && _settingsButton) return @[_settingsButton];
-    NSArray<UIBarButtonItem *> *items = VLBarButtonItems(_helpButton, _addHostButton);
+    NSMutableArray<UIBarButtonItem *> *items = [VLBarButtonItems(_helpButton, _addHostButton) mutableCopy];
     if ([GenericUtils hasTappedUSBWiredStreamingButton] && !_wiredStreamingTipVisible &&
         [USBStreamTunnel detectedHosts].count == 0) return items;
     if (!_usbHostsButton) {
@@ -3145,6 +3279,7 @@ static NSMutableSet* hostList;
     dispatch_async(dispatch_get_main_queue(), ^{
         Log(LOG_D, @"New host list:");
         for (TemporaryHost* host in hostsCopy) {
+            Log(LOG_I, @"[HostIdentity][list] hostName=%@ uuid=%@", host.name, host.uuid);
             Log(LOG_D, @"Host: \n{\n\t name:%@ \n\t address:%@ \n\t localAddress:%@ \n\t externalAddress:%@ \n\t ipv6Address:%@ \n\t uuid:%@ \n\t mac:%@ \n\t pairState:%d \n\t online:%d \n\t activeAddress:%@ \n}", host.name, host.address, host.localAddress, host.externalAddress, host.ipv6Address, host.uuid, host.mac, host.pairState, host.state, host.activeAddress);
         }
         @synchronized(hostList) {
@@ -3614,6 +3749,13 @@ static NSMutableSet* hostList;
 }
 
 - (void)controllerNavigatorDidSelectExit {
+}
+
+- (void)dealloc {
+#if !TARGET_OS_TV
+    [[EasyTierNetworkManager shared] endCriticalActivity:_etStreamPreparation];
+    [[EasyTierNetworkManager shared] endCriticalActivity:_etPairPreparation];
+#endif
 }
 
 @end

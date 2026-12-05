@@ -1178,6 +1178,7 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
                     widgetView.translatesAutoresizingMaskIntoConstraints = NO; // weird but this is mandatory, or you will find no key views added to the right place
                     widgetView.widthFactor = buttonState.widthFactor;
                     widgetView.heightFactor = buttonState.heightFactor;
+                    widgetView.gamingWidgetStyle = (GamingWidgetStyle)buttonState.gamingWidgetStyle;
                     widgetView.componentSizeFactor = buttonState.componentSizeFactor;
                     widgetView.borderWidth = buttonState.borderWidth;
                     widgetView.highlightSizeFactor = buttonState.highlightSizeFactor;
@@ -1222,6 +1223,7 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
                     [widgetView setupInertialScrollerWithFps:self->settings.framerate.intValue];
                     ///
                     widgetView.sensitivityFactorX = buttonState.sensitivityFactorX;
+                    widgetView.gamingWidgetStyle = (GamingWidgetStyle)buttonState.gamingWidgetStyle;
                     widgetView.componentSizeFactor = buttonState.componentSizeFactor;
                     widgetView.touchPointAnchored = buttonState.touchPointAnchored;
                     widgetView.stickIndicatorOffset = buttonState.stickIndicatorOffset;

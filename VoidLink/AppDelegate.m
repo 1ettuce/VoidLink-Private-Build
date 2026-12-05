@@ -77,6 +77,9 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
     [GenericUtils installSegmentedControlPreviousSelectionTracking];
     [IAPManager shared];
     [IAPManager refreshPurchaseCache];
+#if DEBUG && VOIDLINK_EASYTIER_PROBE
+    // Network discovery now owns the debug private-network session.
+#endif
     
     // For iOS 12 and below, we need to manually create the window
     if (@available(iOS 13.0, *)) {
@@ -115,6 +118,7 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
     [PublicUtils installTextFieldControllerUserInteractionTracking];
     [PublicUtils changeDefaultSettingsForView:nil];
     [PublicUtils updatePartialSettings];
+    [PublicUtils updateSpecificSetting];
     [IAPManager shared];
     [IAPManager refreshPurchaseCache];
 
@@ -167,6 +171,8 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
 - (void)applicationWillTerminate:(UIApplication *)application
 {
     // Saves changes in the application's managed object context before the application terminates.
+#if DEBUG && VOIDLINK_EASYTIER_PROBE
+#endif
     [self saveContext];
 }
 
@@ -260,6 +266,15 @@ static NSString* DB_NAME = @"Limelight_iOS.sqlite";
     
     // We must ensure the persistent store is ready to opened
     [self preparePersistentStore];
+
+    if (![HostDisplayStoreCompatibility prepareStoreAtURL:[self getStoreURL]
+                                                    type:storeType
+                                                   model:[self managedObjectModel]
+                                                   error:&error]) {
+        Log(LOG_E, @"Unable to upgrade host display settings: %@", error);
+        _persistentStoreCoordinator = nil;
+        return nil;
+    }
     
     NSPersistentStore *store =
     [_persistentStoreCoordinator addPersistentStoreWithType:storeType

@@ -8,6 +8,7 @@
 
 #import "ServerInfoResponse.h"
 #import <libxml2/libxml/xmlreader.h>
+#import "VoidLink-Swift.h"
 
 @implementation ServerInfoResponse
 @synthesize data, statusCode, statusMessage;
@@ -38,6 +39,11 @@
         host.httpsPort = 47984;
     }
     
+#if !TARGET_OS_TV
+    unsigned short mappedPort = [[EasyTierNetworkManager shared] httpsPortForAddress:host.activeAddress];
+    if (mappedPort) host.httpsPort = mappedPort;
+#endif
+
     // We might get an IPv4 loopback address if we're using GS IPv6 Forwarder
     NSString *lanAddr = [[self getStringTag:TAG_LOCAL_IP] trim];
     if (![lanAddr hasPrefix:@"127."]) {
@@ -95,7 +101,13 @@
     
     // GFE uses the Mjolnir codename in their state enum values
     host.isNvidiaServerSoftware = [state containsString:@"MJOLNIR"];
-    
+
+    // Match Moonlight V+'s Foundation badge rule on each successful online probe.
+    NSString *sunshineVersion = [self getStringTag:@"SunshineVersion"];
+    host.isFs = [sunshineVersion hasSuffix:@"杂鱼"];
+    Log(LOG_D, @"[FoundationIdentity] hostName=%@ uuid=%@ address=%@ SunshineVersion=%@ isFs=%d",
+        host.name, host.uuid, host.activeAddress, sunshineVersion ?: @"<missing>", host.isFs);
+
     NSInteger pairStatus;
     if ([self getIntTag:TAG_PAIR_STATUS value:&pairStatus]) {
         host.pairState = pairStatus ? PairStatePaired : PairStateUnpaired;

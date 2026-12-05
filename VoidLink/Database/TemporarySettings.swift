@@ -82,6 +82,7 @@ class TemporarySettings: NSObject {
     // MARK: Controller
 
     var enableControllerNavigation: Bool = false
+    var enableStreamingControllerNavigation: Bool = true
     var streamingRadialMenuDelay: NSNumber!
     var controllerMousePointerVelocity: NSNumber!
     var controllerMouseExpo: NSNumber!
@@ -227,6 +228,7 @@ class TemporarySettings: NSObject {
         // MARK: Controller
 
         enableControllerNavigation = settings.enableControllerNavigation
+        enableStreamingControllerNavigation = settings.enableStreamingControllerNavigation
         streamingRadialMenuDelay = settings.streamingRadialMenuDelay
         controllerMousePointerVelocity = settings.controllerMousePointerVelocity
         controllerMouseExpo = settings.controllerMouseExpo

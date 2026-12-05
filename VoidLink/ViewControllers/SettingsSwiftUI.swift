@@ -94,10 +94,6 @@ private func settingsTitleWidth(_ title: String) -> CGFloat {
 /// resulting business multiplier.
 ///
 
-private var usesSwiftUIScroll: Bool = {
-    return PublicUtils.iOS18Available && PublicUtils.isIPhone
-}()
-
 private let enablesSectionHitTestCulling = true
 private let settingsSectionHitTestScrollTickInterval = PublicUtils.refreshRate >= 110 ? 36 : 22
 private let settingsSectionHitTestViewportPadding: CGFloat = 80
@@ -246,7 +242,8 @@ private let settingsLegacyHelpByStackIdentifier: [String: SettingsLegacyHelpCont
     "pipStack": .init(messageKey: "pipStackTip", learnMoreURLKey: nil),
 
     // Touch Control
-    "touchModeStack": .init(messageKey: "touchModeStackTip", learnMoreURLKey: nil),
+    "touchModeStack": .init(messageKey: "touchModeStackTip", learnMoreURLKey: "nativeTrackpadHostLink"),
+    "touchModeStack2": .init(messageKey: "touchModeStackTip", learnMoreURLKey: "nativeTrackpadHostLink"),
     "pointerVelocityDividerStack": .init(messageKey: "pointerVelocityDividerStackTip", learnMoreURLKey: "pointerVelocityDividerStackDoc"),
     "pointerVelocityFactorStack": .init(messageKey: "pointerVelocityFactorStackTip", learnMoreURLKey: "pointerVelocityFactorStackDoc"),
     "delayLeftClickStack": .init(messageKey: "delayLeftClickStackTip", learnMoreURLKey: nil),
@@ -347,6 +344,7 @@ enum SettingsItemID: String, Hashable, Identifiable {
     // MARK: Controller
 
     case controllerNavigation = "controllerNavigationStack"
+    case streamingControllerNavigation = "streamingControllerNavigationStack"
     case streamingRadialMenuDelay = "streamingRadialMenuDelayStack"
     case controllerMouseVelocity = "controllerMouseVelocityStack"
     case controllerMouseExpo = "controllerMouseExpoStack"
@@ -436,6 +434,7 @@ enum SettingsItemID: String, Hashable, Identifiable {
 
     // MARK: Experimental
 
+    case restoreCustomResolution = "restoreCustomResolutionStack"
     case touchModeExperimental = "touchModeStack2"
     case relativeTouchSlideThreshold = "relativeTouchSlideThresholdStack"
     case singleTapSensitivity = "singleTapSensitivityStack"
@@ -481,6 +480,7 @@ enum SettingsItemID: String, Hashable, Identifiable {
         case .buttonVisualFeedback: return "Button Visual Feedback"
         case .trackTouchPoint: return "Touch Point Tracking"
         case .controllerNavigation: return "Controller Navigation"
+        case .streamingControllerNavigation: return "Respond to Navigation Button While Streaming"
         case .streamingRadialMenuDelay: return "Streaming Radial Menu Delay"
         case .controllerMouseVelocity: return "Controller Mouse Velocity"
         case .controllerMouseExpo: return "Curve Exponent"
@@ -547,6 +547,7 @@ enum SettingsItemID: String, Hashable, Identifiable {
         case .autoKeyboard: return "Auto Keyboard for PC Text Fields"
         case .softKeyboardHeight: return "Designate Soft Keyboard Height"
         case .rememberFoldState: return "Remember Menu Fold/Expand"
+        case .restoreCustomResolution: return "Restore Custom Resolution Option"
         case .touchModeExperimental: return "Touch Mode"
         case .relativeTouchSlideThreshold: return "Slide Distance Threshold"
         case .singleTapSensitivity: return "Single Tap Sensitivity"
@@ -745,6 +746,7 @@ struct SettingsSectionDescriptor: Identifiable {
     let iconWeight: UIImage.SymbolWeight
     let iconSizeConstraint: CGFloat
     let itemsParticipateInControllerNavigation: Bool
+    var headerParticipatesInControllerNavigation: Bool { id != .pencil }
     let items: [SettingsItemDescriptor]
 
     init(
@@ -983,36 +985,6 @@ private struct SettingsNavigationRowsHiddenKey: EnvironmentKey {
     static let defaultValue = false
 }
 
-private struct SettingsNavigationAnchorPreferenceKey: PreferenceKey {
-    static var defaultValue: [String: CGRect] = [:]
-
-    static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) {
-        value.merge(nextValue(), uniquingKeysWith: { _, latest in latest })
-    }
-}
-
-private let settingsNavigationCoordinateSpaceName = "SettingsNavigationContent"
-
-private func settingsRectApproximatelyEqual(_ lhs: CGRect, _ rhs: CGRect, tolerance: CGFloat = 0.5) -> Bool {
-    abs(lhs.origin.x - rhs.origin.x) <= tolerance &&
-        abs(lhs.origin.y - rhs.origin.y) <= tolerance &&
-        abs(lhs.size.width - rhs.size.width) <= tolerance &&
-        abs(lhs.size.height - rhs.size.height) <= tolerance
-}
-
-private func settingsRectMapApproximatelyEqual<Key: Hashable>(
-    _ lhs: [Key: CGRect],
-    _ rhs: [Key: CGRect],
-    tolerance: CGFloat = 0.5
-) -> Bool {
-    guard lhs.count == rhs.count,
-          Set(lhs.keys) == Set(rhs.keys) else { return false }
-    return lhs.allSatisfy { key, lhsRect in
-        guard let rhsRect = rhs[key] else { return false }
-        return settingsRectApproximatelyEqual(lhsRect, rhsRect, tolerance: tolerance)
-    }
-}
-
 @available(iOS 13.0, tvOS 13.0, *)
 private extension EnvironmentValues {
     var settingsNavigationRowsHidden: Bool {
@@ -1028,23 +1000,10 @@ private struct SettingsNavigationRegistration: ViewModifier {
     let registersAnchor: Bool
     @Environment(\.settingsNavigationRowsHidden) private var sectionRowsHidden
 
-    @ViewBuilder
     func body(content: Content) -> some View {
-        if registersAnchor && !usesSwiftUIScroll {
-            content
-                .background(
-                    GeometryReader { geometry in
-                        Color.clear.preference(
-                            key: SettingsNavigationAnchorPreferenceKey.self,
-                            value: (isHidden || sectionRowsHidden)
-                                ? [:]
-                                : [id: geometry.frame(in: .named(settingsNavigationCoordinateSpaceName))]
-                        )
-                    }
-                )
-        } else {
-            content
-        }
+        content.controllerNavigationAnchor(
+            id: id, isHidden: isHidden || sectionRowsHidden, registersAnchor: registersAnchor
+        )
     }
 }
 
@@ -1263,6 +1222,7 @@ final class SettingsItemRegistry: ObservableObject {
     // MARK: Controller
     
     let controllerNavigation = SettingsItemModel<Bool>(id: .controllerNavigation, value: false)
+    let streamingControllerNavigation = SettingsItemModel<Bool>(id: .streamingControllerNavigation, value: true)
     let streamingRadialMenuDelay = SettingsItemModel<Double>(id: .streamingRadialMenuDelay, value: 0)
     let controllerMouseVelocity = SettingsItemModel<Double>(id: .controllerMouseVelocity, value: 0)
     let controllerMouseExpo = SettingsItemModel<Double>(id: .controllerMouseExpo, value: 1)
@@ -1352,6 +1312,7 @@ final class SettingsItemRegistry: ObservableObject {
 
     // MARK: Experimental
 
+    let restoreCustomResolution = SettingsItemModel<Bool>(id: .restoreCustomResolution, value: false)
     let relativeTouchSlideThreshold = SettingsItemModel<Double>(id: .relativeTouchSlideThreshold, value: 0)
     let singleTapSensitivity = SettingsItemModel<Double>(id: .singleTapSensitivity, value: 0)
     let leftClickDelay = SettingsItemModel<Double>(id: .leftClickDelay, value: 0)
@@ -1403,6 +1364,7 @@ final class SettingsItemRegistry: ObservableObject {
 
             // Controller
             controllerNavigation.objectWillChange,
+            streamingControllerNavigation.objectWillChange,
             streamingRadialMenuDelay.objectWillChange,
             controllerMouseVelocity.objectWillChange,
             controllerMouseExpo.objectWillChange,
@@ -1483,6 +1445,7 @@ final class SettingsItemRegistry: ObservableObject {
             rememberFoldState.objectWillChange,
 
             // Experimental
+            restoreCustomResolution.objectWillChange,
             relativeTouchSlideThreshold.objectWillChange,
             singleTapSensitivity.objectWillChange,
             leftClickDelay.objectWillChange,
@@ -1808,6 +1771,8 @@ private struct SettingsVideoResolution {
 @available(iOS 13.0, tvOS 13.0, *)
 final class SettingsSession: NSObject, ObservableObject {
     private static let customResolutionBasisKey = "SettingsCustomResolutionBasis.v1"
+    private static let customResolutionOptionHiddenKey = "SettingsCustomResolutionOptionHidden.v1"
+    @Published private(set) var customResolutionOptionHidden = UserDefaults.standard.bool(forKey: SettingsSession.customResolutionOptionHiddenKey)
     @Published var isStreaming = false
     @Published private(set) var isGameProfileModified = false
     @Published private(set) var isTouchMouseZoomViewportEnabled = false
@@ -1838,7 +1803,8 @@ final class SettingsSession: NSObject, ObservableObject {
     @Published private(set) var favoriteLongPressInteractionLockedID: SettingsItemID?
     @Published fileprivate private(set) var showsNavigationHighlight = false
     @Published fileprivate private(set) var registersNavigationAnchors = false
-    private weak var navigationScrollView: UIScrollView?
+    fileprivate let navigationScrollCoordinator = ControllerNavigationScrollCoordinator()
+    private var navigationScrollView: UIScrollView? { navigationScrollCoordinator.scrollView }
     /// Rendered iOS picker controls, held weakly. These are not business
     /// state: they exist solely to replay UIKit's controller-action path.
     private var pickerControls: [SettingsItemID: SettingsWeakSegmentedControl] = [:]
@@ -1850,7 +1816,6 @@ final class SettingsSession: NSObject, ObservableObject {
     private var blockInteractionStates: [String: SettingsBlockInteractionState] = [:]
     private var favoriteItemInteractionStates: [SettingsItemID: SettingsBlockInteractionState] = [:]
     private var sectionControlInteractionDisabledIDs = Set<String>()
-    private var navigationAnchorRects: [String: CGRect] = [:]
 
     private(set) var customWidth: Int
     private(set) var customHeight: Int
@@ -1862,7 +1827,6 @@ final class SettingsSession: NSObject, ObservableObject {
     private var emergingHighlightGenerations: [String: UInt] = [:]
     private var shouldScrollToHighlightedID = true
     private var nextHighlightScrollUsesSwiftUI = false
-    private var pendingNavigationAnchorScrollID: String?
     private var scheduledInitialSectionHitTestWarmUp = false
     private var pendingInitialSettingsMenuOffsetY: CGFloat?
     private var pendingInitialSettingsMenuOffsetRetryCount = 0
@@ -1893,6 +1857,7 @@ final class SettingsSession: NSObject, ObservableObject {
 #if !os(tvOS)
         PublicUtils.changeDefaultSettings(for: nil)
         PublicUtils.updatePartialSettings()
+        PublicUtils.updateSpecificSetting()
 #endif
 
 #if os(tvOS)
@@ -1976,6 +1941,7 @@ final class SettingsSession: NSObject, ObservableObject {
         // MARK: Controller
 
         itemRegistry.controllerNavigation.value = snapshot.enableControllerNavigation
+        itemRegistry.streamingControllerNavigation.value = snapshot.enableStreamingControllerNavigation
         itemRegistry.streamingRadialMenuDelay.value = snapshot.streamingRadialMenuDelay.doubleValue
         itemRegistry.controllerMouseVelocity.value = snapshot.controllerMousePointerVelocity.doubleValue
         itemRegistry.controllerMouseExpo.value = snapshot.controllerMouseExpo.doubleValue
@@ -2254,16 +2220,16 @@ final class SettingsSession: NSObject, ObservableObject {
     }
 
     fileprivate func registerNavigationScrollView(_ scrollView: UIScrollView?) {
-        navigationScrollView = scrollView
+        navigationScrollCoordinator.register(scrollView: scrollView)
         restoreInitialSettingsMenuOffsetIfNeeded()
+        if let id = navigationScrollCoordinator.consumePendingTargetIfReady() {
+            scrollNavigationTargetIntoView(id)
+        }
         scheduleInitialSectionHitTestWarmUpIfNeeded()
     }
 
     func stopSettingsScrollViewImmediately() {
-        guard let scrollView = navigationScrollView else { return }
-        let currentOffset = scrollView.contentOffset
-        scrollView.layer.removeAllAnimations()
-        scrollView.setContentOffset(currentOffset, animated: false)
+        navigationScrollCoordinator.stopScrolling()
     }
 
     fileprivate func cancelContinuousInteractionsForScrolling(force: Bool = false) {
@@ -2306,13 +2272,13 @@ final class SettingsSession: NSObject, ObservableObject {
 
     private func showNavigationHighlightForControllerNavigation() {
         showsNavigationHighlight = true
-        guard !usesSwiftUIScroll,
+        guard !ControllerNavigationScrollCoordinator.usesSwiftUIScroll,
               !registersNavigationAnchors else { return }
         registersNavigationAnchors = true
     }
 
     private func prepareNavigationAnchorsForMenuOpeningIfNeeded() {
-        guard !usesSwiftUIScroll,
+        guard !ControllerNavigationScrollCoordinator.usesSwiftUIScroll,
               ControllerUtil.primaryGCController != nil,
               !registersNavigationAnchors else { return }
         registersNavigationAnchors = true
@@ -2345,13 +2311,9 @@ final class SettingsSession: NSObject, ObservableObject {
     }
 
     fileprivate func updateNavigationAnchorRects(_ anchors: [String: CGRect]) {
-        guard !usesSwiftUIScroll,
-              !settingsRectMapApproximatelyEqual(navigationAnchorRects, anchors) else { return }
-        navigationAnchorRects = anchors
+        guard navigationScrollCoordinator.updateAnchorRects(anchors) else { return }
         restoreInitialSettingsMenuOffsetIfNeeded()
-        if let id = pendingNavigationAnchorScrollID,
-           navigationAnchorRects[id] != nil {
-            pendingNavigationAnchorScrollID = nil
+        if let id = navigationScrollCoordinator.consumePendingTargetIfReady() {
             scrollNavigationTargetIntoView(id)
         }
     }
@@ -2364,11 +2326,9 @@ final class SettingsSession: NSObject, ObservableObject {
             scrollView.isHidden = true
         }
 
-        let minimumY = -scrollView.adjustedContentInset.top
-        let maximumY = max(
-            minimumY,
-            scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
-        )
+        let offsetRange = ControllerNavigationScrollCoordinator.verticalOffsetRange(in: scrollView)
+        let minimumY = offsetRange.lowerBound
+        let maximumY = offsetRange.upperBound
         let hasScrollableLayout = scrollView.bounds.height > 0 && scrollView.contentSize.height > scrollView.bounds.height
         let layoutCanReachDesiredOffset = maximumY + 2 >= desiredY
         if desiredY > 1,
@@ -2398,39 +2358,10 @@ final class SettingsSession: NSObject, ObservableObject {
     }
 
     fileprivate func scrollNavigationTargetIntoView(_ id: String, animated: Bool = true) {
-        guard !usesSwiftUIScroll,
-              let scrollView = navigationScrollView,
-              let targetRect = navigationAnchorRects[id] else { return }
-
-        let minimumY = -scrollView.adjustedContentInset.top
-        let maximumY = max(
-            minimumY,
-            scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom
-        )
-        let targetY = min(max(targetRect.midY - scrollView.bounds.height / 2, minimumY), maximumY)
-        guard abs(scrollView.contentOffset.y - targetY) > 0.5 else {
-            updateSectionHitTesting(for: scrollView)
-            return
-        }
-        cancelContinuousInteractionsForScrolling()
-        scrollView.layer.removeAllAnimations()
-        let targetOffset = CGPoint(x: scrollView.contentOffset.x, y: targetY)
-        guard animated else {
-            scrollView.setContentOffset(targetOffset, animated: false)
-            updateSectionHitTesting(for: scrollView)
-            return
-        }
-
-        UIView.animate(
-            withDuration: 0.1,
-            delay: 0,
-            options: [.beginFromCurrentState, .allowUserInteraction, .curveEaseOut],
-            animations: {
-                scrollView.contentOffset = targetOffset
-            },
-            completion: { _ in
-                self.updateSectionHitTesting(for: scrollView)
-            }
+        navigationScrollCoordinator.scrollTo(
+            id, animated: animated,
+            willScroll: { [weak self] in self?.cancelContinuousInteractionsForScrolling() },
+            didScroll: { [weak self] scrollView in self?.updateSectionHitTesting(for: scrollView) }
         )
     }
 
@@ -2569,7 +2500,7 @@ final class SettingsSession: NSObject, ObservableObject {
                     session.setCustomResolution(newValue)
                 },
                 isAvailable: !PublicUtils.isTVOS && !PublicUtils.isFoldableRAMCached,
-                isVisible: { !$0.isStreaming }
+                isVisible: { !$0.isStreaming && !$0.customResolutionOptionHidden }
             ),
             pickerItem(
                 \.frameRate,
@@ -2984,6 +2915,10 @@ final class SettingsSession: NSObject, ObservableObject {
                 onValueChanged: { session in
                     session.controllerNavigationValueChanged()
                 }
+            ),
+            toggleItem(
+                \.streamingControllerNavigation,
+                isAvailable: !PublicUtils.isTVOS
             ),
             sliderItem(
                 \.streamingRadialMenuDelay,
@@ -3929,6 +3864,16 @@ final class SettingsSession: NSObject, ObservableObject {
                 },
             ),
             toggleItem(
+                \.restoreCustomResolution,
+                setValue: { session, model, newValue in
+                    guard newValue else { return }
+                    model.value = false
+                    session.setCustomResolutionOptionHidden(false)
+                },
+                isAvailable: !PublicUtils.isTVOS,
+                isVisible: { !$0.isStreaming && $0.customResolutionOptionHidden }
+            ),
+            toggleItem(
                 \.fullColorRange,
                  isVisible: { _ in
                      !self.isStreaming
@@ -4268,29 +4213,6 @@ final class SettingsSession: NSObject, ObservableObject {
         return resolutionWindow?.screen ?? PublicUtils.currentScreen
     }
 
-    private func nativeResolution(for pointSize: CGSize, on screen: UIScreen) -> CGSize {
-        if pointSize == screen.bounds.size {
-            let nativeSize = screen.nativeBounds.size
-            if (pointSize.width > pointSize.height) != (nativeSize.width > nativeSize.height) {
-                return CGSize(width: nativeSize.height, height: nativeSize.width)
-            }
-            return nativeSize
-        }
-        return CGSize(
-            width: pointSize.width * screen.nativeScale,
-            height: pointSize.height * screen.nativeScale
-        )
-    }
-
-    private func nativeSafeAreaResolution(for window: UIWindow) -> CGSize {
-        let size = nativeResolution(for: window.bounds.size, on: window.screen)
-        let insets = window.safeAreaInsets
-        return CGSize(
-            width: size.width - (insets.left + insets.right) * window.screen.nativeScale,
-            height: size.height
-        )
-    }
-
     /// Mirrors UIKit's resolution-table inputs while Settings is attached to
     /// a window. Persistence happens after dismissal, when that window may no
     /// longer exist, so retain the last measured pixel sizes per display mode.
@@ -4306,9 +4228,9 @@ final class SettingsSession: NSObject, ObservableObject {
             ? (externalScreen ?? PublicUtils.currentScreen)
             : window.screen
         let displayBounds = usesExternalDisplay ? displayScreen.bounds : window.bounds
-        cachedDisplaySizes[displayMode] = nativeResolution(for: displayBounds.size, on: displayScreen)
+        cachedDisplaySizes[displayMode] = PublicUtils.nativeResolution(for: displayBounds.size, on: displayScreen)
 
-        cachedSafeAreaSizes[displayMode] = nativeSafeAreaResolution(for: window)
+        cachedSafeAreaSizes[displayMode] = PublicUtils.nativeSafeAreaResolution(for: window)
     }
 
     private var availableDisplaySize: CGSize {
@@ -4321,7 +4243,7 @@ final class SettingsSession: NSObject, ObservableObject {
         let bounds = displayMode == ExternalDisplayMode.extended.rawValue
             ? screen.bounds
             : (resolutionWindow?.bounds ?? screen.bounds)
-        return nativeResolution(for: bounds.size, on: screen)
+        return PublicUtils.nativeResolution(for: bounds.size, on: screen)
     }
 
     private var availableSafeAreaSize: CGSize {
@@ -4333,11 +4255,11 @@ final class SettingsSession: NSObject, ObservableObject {
         guard let window = resolutionWindow else {
             return availableDisplaySize
         }
-        return nativeSafeAreaResolution(for: window)
+        return PublicUtils.nativeSafeAreaResolution(for: window)
     }
 
     private var chosenDimensions: CMVideoDimensions {
-        CMVideoDimensions(width: Int32(chosenWidth), height: Int32(chosenHeight))
+        PublicUtils.videoDimensions(width: chosenWidth, height: chosenHeight)
     }
 
     /// The single source for display, bitrate estimation and persisted launch dimensions.
@@ -4369,6 +4291,15 @@ final class SettingsSession: NSObject, ObservableObject {
         )
     }
 
+    private func setCustomResolutionOptionHidden(_ hidden: Bool) {
+        updateConditionalVisibility {
+            customResolutionOptionHidden = hidden
+        }
+        UserDefaults.standard.set(hidden, forKey: Self.customResolutionOptionHiddenKey)
+        normalizeHighlight()
+        updateControllerNavigationHUDIfOwned()
+    }
+
     func setCustomResolution(_ enabled: Bool) {
         guard enabled else {
             itemRegistry.usesCustomResolution.value = false
@@ -4380,7 +4311,7 @@ final class SettingsSession: NSObject, ObservableObject {
         let suggestedDimensions = resolveVideoResolution().presetDimensions
         let alert = UIAlertController(
             title: "Enter Custom Resolution".localized,
-            message: nil,
+            message: "Tap the host icon to preset multiple custom resolutions in Host Settings. You can hide this option and restore it in the Experimental section.".localized,
             preferredStyle: .alert
         )
         alert.addTextField {
@@ -4395,6 +4326,10 @@ final class SettingsSession: NSObject, ObservableObject {
         }
         alert.addAction(UIAlertAction(title: "Cancel".localized, style: .cancel) { _ in
             self.itemRegistry.usesCustomResolution.value = false
+        })
+        alert.addAction(UIAlertAction(title: "Hide Custom Resolution Option".localized, style: .default) { _ in
+            self.itemRegistry.usesCustomResolution.value = false
+            self.setCustomResolutionOptionHidden(true)
         })
         alert.addAction(UIAlertAction(title: "OK".localized, style: .default) { _ in
             guard let width = Int(alert.textFields?[0].text ?? ""),
@@ -4517,7 +4452,7 @@ final class SettingsSession: NSObject, ObservableObject {
     private func stepBitrate(forward: Bool) {
         let upperBound = Double(settingsBitrateTable.count - 1)
         setBitrateSliderPosition(
-            stepped(itemRegistry.bitrateSliderPosition.value, in: 0...upperBound, forward: forward, ratio: 0.02)
+            SettingsSlider.controllerValue(itemRegistry.bitrateSliderPosition.value, in: 0...upperBound, forward: forward)
         )
     }
 
@@ -4874,7 +4809,7 @@ final class SettingsSession: NSObject, ObservableObject {
             ? PublicUtils.externalScreen : nil
         let screen = externalScreen ?? window.screen
         let bounds = externalScreen?.bounds ?? window.bounds
-        let size = nativeResolution(for: bounds.size, on: screen)
+        let size = PublicUtils.nativeResolution(for: bounds.size, on: screen)
         let width = size.width.rounded()
         let height = size.height.rounded()
         guard width > 0, height > 0,
@@ -4980,6 +4915,7 @@ final class SettingsSession: NSObject, ObservableObject {
         restoreInitialSettingsMenuOffsetIfNeeded()
     }
 #else
+    @MainActor
     func updateContentInsets(
         safeAreaInsets: UIEdgeInsets,
         interfaceOrientation: UIInterfaceOrientation,
@@ -4989,7 +4925,13 @@ final class SettingsSession: NSObject, ObservableObject {
         let leading: CGFloat
         let trailing: CGFloat
         let width: CGFloat
-        if UIDevice.current.userInterfaceIdiom == .phone, interfaceOrientation == .landscapeRight {
+        if PublicUtils.isFoldableRAMCached && PublicUtils.hingeStatus == .fullyOpen {
+            // Unfolded devices need the same baseline padding in either landscape direction,
+            // including when the physical left edge has no safe-area inset.
+            leading = max(0, safeAreaInsets.left) + 10
+            trailing = max(0, safeAreaInsets.right) + 10
+            width = max(0, viewBounds.width - leading - trailing)
+        } else if PublicUtils.isIPhone, interfaceOrientation == .landscapeRight {
             // Match SettingsViewController.updateParentStackHorizontalConstraints:
             // parentStack.leading = view.safeAreaLayoutGuide.leading
             // parentStack.width = view.safeAreaLayoutGuide.width - 10
@@ -5164,6 +5106,8 @@ final class SettingsSession: NSObject, ObservableObject {
         // MARK: Controller
 
         settings.enableControllerNavigation = itemRegistry.controllerNavigation.value
+        settings.enableStreamingControllerNavigation = itemRegistry.streamingControllerNavigation.value
+        ControllerNavigator.enableStreamingControllerNavigation = settings.enableStreamingControllerNavigation
         settings.streamingRadialMenuDelay = NSNumber(value: itemRegistry.streamingRadialMenuDelay.value)
         settings.controllerMousePointerVelocity = NSNumber(value: itemRegistry.controllerMouseVelocity.value)
         settings.controllerMouseExpo = NSNumber(value: itemRegistry.controllerMouseExpo.value)
@@ -6220,7 +6164,8 @@ final class SettingsSession: NSObject, ObservableObject {
     private var allSettingsNavigationIDs: [String] {
         settingsCatalog.flatMap { descriptor -> [String] in
             guard hasVisibleItems(descriptor) else { return [] }
-            var ids = ["sectionHeader-\(descriptor.id.rawValue)"]
+            var ids = descriptor.headerParticipatesInControllerNavigation
+                ? ["sectionHeader-\(descriptor.id.rawValue)"] : []
             guard isSectionExpanded(descriptor.id.rawValue),
                   descriptor.itemsParticipateInControllerNavigation else {
                 return ids
@@ -6246,7 +6191,8 @@ final class SettingsSession: NSObject, ObservableObject {
     private var sectionHeaderNavigationIDs: [String] {
         guard menuMode == .all else { return [] }
         return settingsCatalog.compactMap { descriptor in
-            hasVisibleItems(descriptor) ? "sectionHeader-\(descriptor.id.rawValue)" : nil
+            hasVisibleItems(descriptor) && descriptor.headerParticipatesInControllerNavigation
+                ? "sectionHeader-\(descriptor.id.rawValue)" : nil
         }
     }
 
@@ -6257,7 +6203,8 @@ final class SettingsSession: NSObject, ObservableObject {
 
         return settingsCatalog.flatMap { descriptor -> [String] in
             guard hasVisibleItems(descriptor) else { return [] }
-            var ids = ["sectionHeader-\(descriptor.id.rawValue)"]
+            var ids = descriptor.headerParticipatesInControllerNavigation
+                ? ["sectionHeader-\(descriptor.id.rawValue)"] : []
             if descriptor.itemsParticipateInControllerNavigation {
                 ids.append(contentsOf: descriptor.items.compactMap { isVisible($0) ? $0.id.rawValue : nil })
             }
@@ -6401,11 +6348,11 @@ final class SettingsSession: NSObject, ObservableObject {
             ?? nearestVisibleNavigationIDAbove(id)
             ?? visibleNavigationIDs.first
         if scrollIntoView,
-           !usesSwiftUIScroll,
+           !ControllerNavigationScrollCoordinator.usesSwiftUIScroll,
            !restoreScrollUsingSwiftUI,
            let highlightedID,
-           navigationAnchorRects[highlightedID] == nil {
-            pendingNavigationAnchorScrollID = highlightedID
+           navigationScrollCoordinator.anchorRects[highlightedID] == nil {
+            navigationScrollCoordinator.pendingTargetID = highlightedID
         }
         if previousHighlightedID == highlightedID {
             if scrollIntoView {
@@ -6515,7 +6462,7 @@ final class SettingsSession: NSObject, ObservableObject {
             if let onNavigate = item.onNavigate {
                 onNavigate(self, forward)
             } else {
-                setValue(self, stepped(value(self), in: range, forward: forward, ratio: 0.02))
+                setValue(self, SettingsSlider.controllerValue(value(self), in: range, forward: forward))
             }
             markGameProfileItemChanged(item)
             item.onValueChanged?(self)
@@ -6584,10 +6531,6 @@ final class SettingsSession: NSObject, ObservableObject {
         apply(enabled[next].value)
     }
 
-    private func stepped(_ value: Double, in range: ClosedRange<Double>, forward: Bool, ratio: Double) -> Double {
-        min(range.upperBound, max(range.lowerBound, value + (forward ? 1 : -1) * (range.upperBound - range.lowerBound) * ratio))
-    }
-
     func performReadTip() {
         guard let highlightedID,
               let id = SettingsItemID.settingItem(rawValue: highlightedID),
@@ -6610,7 +6553,7 @@ final class SettingsSession: NSObject, ObservableObject {
 
     func restoreHighlight() {
         let persistedID = UserDefaults.standard.string(forKey: settingsNavigationSelectionKey)
-        if usesSwiftUIScroll {
+        if ControllerNavigationScrollCoordinator.usesSwiftUIScroll {
             applyHighlight(
                 persistedID,
                 scrollIntoView: true,
@@ -6635,13 +6578,13 @@ final class SettingsSession: NSObject, ObservableObject {
         guard let restoredID = highlightedID else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + settingsNavigationGeometryRestoreDelay) { [weak self] in
             guard let self,
-                  !usesSwiftUIScroll,
+                  !ControllerNavigationScrollCoordinator.usesSwiftUIScroll,
                   self.highlightedID == restoredID else { return }
 
-            if self.navigationAnchorRects[restoredID] != nil {
+            if self.navigationScrollCoordinator.anchorRects[restoredID] != nil {
                 self.scrollNavigationTargetIntoView(restoredID, animated: false)
             } else {
-                self.pendingNavigationAnchorScrollID = restoredID
+                self.navigationScrollCoordinator.pendingTargetID = restoredID
             }
         }
     }
@@ -6650,7 +6593,7 @@ final class SettingsSession: NSObject, ObservableObject {
         shouldScrollToHighlightedID = true
         showsNavigationHighlight = false
         highlightedID = nil
-        pendingNavigationAnchorScrollID = nil
+        navigationScrollCoordinator.pendingTargetID = nil
     }
 
     func consumeHighlightScrollRequest() -> (shouldScroll: Bool, usesSwiftUI: Bool) {
@@ -6672,16 +6615,18 @@ final class SettingsSession: NSObject, ObservableObject {
             elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButtonPosition == .left ? .dpadDown : .y, action: "doublePressToDelete"))
             elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButtonPosition == .left ? .dpadUp : .a, action: "holdToReorder"))
         }
-        elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButton, action: "radialMenu"))
-        elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButtonPosition == .left ? .rightStickY : .leftStickY, action: "menuNavigation"))
-        elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButtonPosition == .left ? .abxy : .dpad, action: "menuNavigation"))
+                
+        elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButtonPosition == .left ? .dpadLeft : .x, action: "widgetOperationBackward"))
+        elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButtonPosition == .left ? .dpadRight : .b, action: "widgetOperationForward"))
         
         if menuMode == .all {
             elements.append(ControllerNavigationElement(control:ControllerNavigator.radialMenuButtonPosition == .left ? .dpadUp : .a, action: "holdToNavSection"))
         }
         
-        elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButtonPosition == .left ? .dpadLeft : .x, action: "widgetOperationBackward"))
-        elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButtonPosition == .left ? .dpadRight : .b, action: "widgetOperationForward"))
+        elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButtonPosition == .left ? .abxy : .dpad, action: "menuNavigation"))
+        elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButtonPosition == .left ? .rightStickY : .leftStickY, action: "menuNavigation"))
+        elements.append(ControllerNavigationElement(control: ControllerNavigator.radialMenuButton, action: "radialMenu"))
+
         return elements
     }
 }
@@ -6837,7 +6782,8 @@ private struct SettingsSectionShell<Content: View>: View {
                 .navigationHighlight(
                     identifier: "sectionHeader-\(descriptor.id.rawValue)",
                     state: navigationState,
-                    isEnabled: showsNavigationHighlight
+                    isEnabled: showsNavigationHighlight && descriptor.headerParticipatesInControllerNavigation,
+                    isSectionHeader: true
                 )
             }
             .buttonStyle(PlainButtonStyle())
@@ -6845,7 +6791,7 @@ private struct SettingsSectionShell<Content: View>: View {
             .id("sectionHeader-\(descriptor.id.rawValue)")
             .settingsNavigationMetadata(
                 id: "sectionHeader-\(descriptor.id.rawValue)",
-                registersAnchor: registersNavigationAnchors
+                registersAnchor: registersNavigationAnchors && descriptor.headerParticipatesInControllerNavigation
             )
             .modifier(SettingsBlockInteractionModifier(
                 state: store.blockInteractionState(for: "sectionHeader-\(descriptor.id.rawValue)"),
@@ -7087,7 +7033,7 @@ private struct SettingsRootView: View {
                     .padding(.trailing, store.contentTrailingInset)
                     .padding(.top, PublicUtils.isTVOS ? 0 : GenericUtils.settingsMenuNavigationBarHeight)
                     .padding(.bottom, 20)
-                    .coordinateSpace(name: settingsNavigationCoordinateSpaceName)
+                    .controllerNavigationScrollSpace(store.navigationScrollCoordinator)
                     .background(
                         SettingsScrollViewResolver(
                             store: store,
@@ -7104,16 +7050,11 @@ private struct SettingsRootView: View {
                 .onReceive(store.navigationState.highlightedIDDidChange) { id in
                     let scrollRequest = store.consumeHighlightScrollRequest()
                     guard let id, scrollRequest.shouldScroll else { return }
-                    if usesSwiftUIScroll || scrollRequest.usesSwiftUI {
-                        withAnimation(.easeOut(duration: 0.1)) {
-                            scrollProxy.scrollTo(id, anchor: .center)
-                        }
-                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.12) {
-                            store.updateSectionHitTestingForCurrentScrollView()
-                        }
-                    } else {
-                        store.scrollNavigationTargetIntoView(id)
-                    }
+                    store.navigationScrollCoordinator.scrollTo(
+                        id, using: scrollProxy, forceSwiftUI: scrollRequest.usesSwiftUI,
+                        willScroll: { store.cancelContinuousInteractionsForScrolling() },
+                        didScroll: { store.updateSectionHitTestingForCurrentScrollView() }
+                    )
                 }
                 .settingsNavigationAnchorPreferenceHandler(store: store)
                 .background(Color(ThemeManager.menuBackgroundColor).ignoresSafeArea())
@@ -7604,77 +7545,23 @@ private struct SettingsEmergingHighlightBackground: UIViewRepresentable {
 }
 
 @available(iOS 13.0, tvOS 13.0, *)
-private struct SettingsLegacyTVOSNavigationHighlightBorder: View {
-    let isHighlighted: Bool
-    let expandsHorizontally: Bool
-    let expandsVertically: Bool
-    // Settings rows already sit 5pt inside the menu's scroll viewport. Keep a
-    // small 2pt clearance so the expanded stroke and its rounded corners are
-    // not clipped by that viewport.
-    private let outwardInset: CGFloat = 6
-
-    private var borderColor: Color {
-        let alpha: CGFloat = ThemeManager.userInterfaceStyle() == .dark ? 0.85 : 0.93
-        return Color(ThemeManager.appPrimaryColor.withAlphaComponent(alpha))
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            // Rows need the legacy left-side compensation for their 5pt
-            // content inset, but must not expand into the menu's right edge.
-            let leftHorizontalOutset = expandsHorizontally ? outwardInset : 0
-            let verticalOutset = expandsVertically ? outwardInset : 0
-            Group {
-                if expandsHorizontally {
-                    // Item rows have their own 5pt horizontal inset. Keep
-                    // the legacy outward stroke so it aligns with the row
-                    // highlight geometry.
-                    RoundedRectangle(cornerRadius: 8 + outwardInset)
-                        .stroke(isHighlighted ? borderColor : .clear, lineWidth: 4)
-                } else {
-                    // Section headers have no comparable inset. A centered
-                    // stroke would be clipped at the hosting scroll edge.
-                    RoundedRectangle(cornerRadius: 8 + outwardInset)
-                        .strokeBorder(isHighlighted ? borderColor : .clear, lineWidth: 4)
-                }
-            }
-                .frame(
-                    width: geometry.size.width + leftHorizontalOutset,
-                    height: geometry.size.height + verticalOutset * 2
-                )
-                .position(
-                    x: geometry.size.width / 2 - leftHorizontalOutset / 2,
-                    y: geometry.size.height / 2
-                )
-        }
-        .allowsHitTesting(false)
-    }
-}
-
-@available(iOS 13.0, tvOS 13.0, *)
-private struct SettingsNavigationHighlightBackground: View {
+private struct SettingsNavigationHighlightModifier: ViewModifier {
     @ObservedObject var state: SettingsNavigationState
     let identifier: String
+    let isEnabled: Bool
+    let isSectionHeader: Bool
 
-    private var usesLegacyTVOSBorderHighlight: Bool {
-        PublicUtils.isTVOS && !PublicUtils.tvOS26Aavailable
-    }
-
-    var body: some View {
-        let isHighlighted = state.highlightedID == identifier
-        Group {
-            if usesLegacyTVOSBorderHighlight {
-                SettingsLegacyTVOSNavigationHighlightBorder(
-                    isHighlighted: isHighlighted,
-                    expandsHorizontally: !identifier.hasPrefix("sectionHeader-"),
-                    expandsVertically: !identifier.hasPrefix("sectionHeader-")
-                )
-            } else {
-                RoundedRectangle(cornerRadius: 8)
-                    .fill(isHighlighted ? Color(ThemeManager.appPrimaryColorWithAlpha) : .clear)
-            }
-        }
-        .allowsHitTesting(false)
+    func body(content: Content) -> some View {
+        content.controllerNavigationHighlight(
+            isHighlighted: state.highlightedID == identifier,
+            isEnabled: isEnabled && state.highlightedID != nil,
+            // Preserve the settings menu's existing compensation for its row insets.
+            style: ControllerNavigationHighlightStyle(
+                legacyOutwardInset: 6,
+                legacyExpandsHorizontally: !isSectionHeader,
+                legacyExpandsVertically: !isSectionHeader
+            )
+        )
     }
 }
 
@@ -7786,30 +7673,26 @@ private struct SettingsScrollViewResolver: UIViewRepresentable {
 
         func resolve(from attachmentView: UIView?) {
             guard let attachmentView else { return }
-            var ancestor = attachmentView.superview
-            while let view = ancestor {
-                if let scrollView = view as? UIScrollView {
-                    guard resolvedScrollView !== scrollView else { return }
-                    detach()
-                    resolvedScrollView = scrollView
-                    scrollView.alwaysBounceHorizontal = false
-                    scrollView.showsHorizontalScrollIndicator = false
-                    scrollView.isDirectionalLockEnabled = true
-                    scrollView.panGestureRecognizer.addTarget(
-                        self,
-                        action: #selector(handleScrollPan(_:))
-                    )
-                    originalScrollDelegate = scrollView.delegate
-                    scrollView.delegate = self
-                    scrollPanRecognizer = scrollView.panGestureRecognizer
-                    installFavoriteLongPressRecognizer(for: scrollView)
-                    resolvedWindow = attachmentView.window
-                    retryCount = 0
-                    onResolve(scrollView)
-                    updateFavoriteDragSource()
-                    return
-                }
-                ancestor = view.superview
+            if let scrollView = ControllerNavigationScrollCoordinator.enclosingScrollView(for: attachmentView) {
+                guard resolvedScrollView !== scrollView else { return }
+                detach()
+                resolvedScrollView = scrollView
+                scrollView.alwaysBounceHorizontal = false
+                scrollView.showsHorizontalScrollIndicator = false
+                scrollView.isDirectionalLockEnabled = true
+                scrollView.panGestureRecognizer.addTarget(
+                    self,
+                    action: #selector(handleScrollPan(_:))
+                )
+                originalScrollDelegate = scrollView.delegate
+                scrollView.delegate = self
+                scrollPanRecognizer = scrollView.panGestureRecognizer
+                installFavoriteLongPressRecognizer(for: scrollView)
+                resolvedWindow = attachmentView.window
+                retryCount = 0
+                onResolve(scrollView)
+                updateFavoriteDragSource()
+                return
             }
 
             guard attachmentView.window != nil, !retryScheduled, retryCount < 3 else { return }
@@ -8097,8 +7980,8 @@ private struct SettingsFavoriteLongPressTarget: UIViewRepresentable {
 private extension View {
     @ViewBuilder
     func settingsNavigationAnchorPreferenceHandler(store: SettingsSession) -> some View {
-        if !usesSwiftUIScroll && store.registersNavigationAnchors {
-            onPreferenceChange(SettingsNavigationAnchorPreferenceKey.self) { anchors in
+        if !ControllerNavigationScrollCoordinator.usesSwiftUIScroll && store.registersNavigationAnchors {
+            onPreferenceChange(ControllerNavigationAnchorPreferenceKey.self) { anchors in
                 store.updateNavigationAnchorRects(anchors)
             }
         } else {
@@ -8119,26 +8002,18 @@ private extension View {
         ))
     }
 
-    @ViewBuilder
     func navigationHighlight(
         identifier: String,
         state: SettingsNavigationState,
-        isEnabled: Bool = true
+        isEnabled: Bool = true,
+        isSectionHeader: Bool = false
     ) -> some View {
-        if isEnabled && state.highlightedID != nil {
-            // The legacy tvOS treatment is a stroke which extends beyond the
-            // row bounds.  It must be composited above the section drawer and
-            // later sibling rows; putting it in `background` lets those views
-            // cover the right edge of the stroke.
-            if PublicUtils.isTVOS && !PublicUtils.tvOS26Aavailable {
-                overlay(SettingsNavigationHighlightBackground(state: state, identifier: identifier))
-                    .zIndex(state.highlightedID == identifier ? 1 : 0)
-            } else {
-                background(SettingsNavigationHighlightBackground(state: state, identifier: identifier))
-            }
-        } else {
-            self
-        }
+        modifier(SettingsNavigationHighlightModifier(
+            state: state,
+            identifier: identifier,
+            isEnabled: isEnabled,
+            isSectionHeader: isSectionHeader
+        ))
     }
 
     @ViewBuilder

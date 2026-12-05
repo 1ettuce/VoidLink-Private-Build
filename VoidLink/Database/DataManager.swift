@@ -13,6 +13,54 @@ import Foundation
 import CoreData
 import UIKit
 
+enum HostTargetDisplay: Int, CaseIterable {
+    case automatic = 0
+    case physical = 1
+    case virtual = 2
+
+    var title: String {
+        switch self {
+        case .automatic: return "Auto".localized
+        case .physical: return "Physical Display".localized
+        case .virtual: return "Virtual Display".localized
+        }
+    }
+}
+
+enum HostDisplayStrategy: Int, CaseIterable {
+    case automatic = -1
+    case primary = 2
+    case only = 3
+    case secondary = 4
+
+    var title: String {
+        switch self {
+        case .automatic: return "Auto".localized
+        case .primary: return "Primary Display".localized
+        case .only: return "Only Display".localized
+        case .secondary: return "Secondary Display".localized
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .automatic: return "The host will assign the display.".localized
+        case .primary: return "This display will be the primary streaming display. Desktop shortcut icons will appear here by default.".localized
+        case .only: return "This display will be the host's only display. You may need to “End Streaming” first to ensure this display strategy takes effect.".localized
+        case .secondary: return "This display will extend the host's desktop. You may need to “End Streaming” first to ensure this display strategy takes effect.".localized
+        }
+    }
+}
+
+struct HostDisplayPreferences {
+    var target = HostTargetDisplay.automatic
+    var strategy = HostDisplayStrategy.automatic
+    var customResolutions: [HostCustomResolution] = []
+    var selectedResolutionIndex = -1
+    var physicalDisplayID = ""
+    var physicalDisplayName = ""
+}
+
 // Keep raw values stable for persisted settings and profiles.
 
 @objc enum ControllerGyroSwitchMode: Int {
@@ -169,6 +217,7 @@ final class DataManager: NSObject {
                     for record in matches {
                         record.serverCert = host.serverCert
                         record.pairState = NSNumber(value: host.pairState.rawValue)
+                        if let virtualIP = host.virtualIP, !virtualIP.isEmpty { record.virtualIP = virtualIP }
                     }
                     saveData()
                     return
@@ -180,6 +229,104 @@ final class DataManager: NSObject {
             host.propagateChanges(toParent: parent)
             saveData()
         }
+    }
+
+    func saveHostAddressPool(for host: TemporaryHost, adding added: Set<String>, removing removed: Set<String>) {
+        managedObjectContext.performAndWait {
+            guard let record = findHost(host) else { return }
+            host.updateAddressPool(adding: added, removing: removed)
+            let addresses = host.addressPoolSnapshot()
+            guard let data = try? NSKeyedArchiver.archivedData(
+                withRootObject: NSMutableSet(set: addresses), requiringSecureCoding: true
+            ) else { return }
+            record.activeAddressPool = data
+            saveDataSynchronously()
+        }
+    }
+
+#if !os(tvOS)
+    func hostClipboardPreferences(forHostUUID hostUUID: String) -> FSClipboardHostPreferences {
+        var preferences = FSClipboardHostPreferences()
+        guard !hostUUID.isEmpty else { return preferences }
+        managedObjectContext.performAndWait {
+            let records: [Host] = fetchRecords("Host")
+            guard let record = records.first(where: { $0.uuid == hostUUID }) else { return }
+            preferences.textImagesEnabled = record.clipboardTextImagesEnabled?.boolValue ?? preferences.textImagesEnabled
+            preferences.filesEnabled = record.clipboardHostFileCopyEnabled?.boolValue ?? preferences.filesEnabled
+            preferences.largeTransferLimitMBps = FSClipboardHostPreferences.clampedRate(
+                record.clipboardTransferLimitMBps?.doubleValue ?? preferences.largeTransferLimitMBps)
+        }
+        return preferences
+    }
+
+    func saveHostClipboardPreferences(_ preferences: FSClipboardHostPreferences, for host: TemporaryHost) {
+        guard !host.uuid.isEmpty else { return }
+        managedObjectContext.performAndWait {
+            let record: Host
+            if let existing = findHost(host) {
+                record = existing
+            } else {
+                record = Host(
+                    entity: NSEntityDescription.entity(forEntityName: "Host", in: managedObjectContext)!,
+                    insertInto: managedObjectContext)
+                host.propagateChanges(toParent: record)
+            }
+            record.clipboardTextImagesEnabled = NSNumber(value: preferences.textImagesEnabled)
+            record.clipboardHostFileCopyEnabled = NSNumber(value: preferences.filesEnabled)
+            record.clipboardTransferLimitMBps = NSNumber(value: FSClipboardHostPreferences.clampedRate(preferences.largeTransferLimitMBps))
+            saveDataSynchronously()
+        }
+    }
+#endif
+
+    func hostDisplayPreferences(for host: TemporaryHost) -> HostDisplayPreferences {
+        var preferences = HostDisplayPreferences()
+        managedObjectContext.performAndWait {
+            guard let record = findHost(host) else { return }
+            preferences.target = HostTargetDisplay(rawValue: record.targetDisplay?.intValue ?? 0) ?? .automatic
+            preferences.strategy = HostDisplayStrategy(rawValue: record.displayStrategy?.intValue ?? -1) ?? .automatic
+            preferences.physicalDisplayID = record.physicalDisplayID ?? ""
+            preferences.physicalDisplayName = record.physicalDisplayName ?? ""
+            preferences.customResolutions = PublicUtils.customResolutions(from: record.customResolutions)
+            let index = record.selectedResolutionIndex?.intValue ?? -1
+            preferences.selectedResolutionIndex = preferences.customResolutions.indices.contains(index) ? index : -1
+        }
+        host.customResolutions = preferences.customResolutions
+        host.selectedResolutionIndex = preferences.selectedResolutionIndex
+        return preferences
+    }
+
+    func saveHostDisplayPreferences(_ preferences: HostDisplayPreferences, for host: TemporaryHost) {
+        managedObjectContext.performAndWait {
+            let record: Host
+            if let existing = findHost(host) {
+                record = existing
+            } else {
+                record = Host(
+                    entity: NSEntityDescription.entity(forEntityName: "Host", in: managedObjectContext)!,
+                    insertInto: managedObjectContext
+                )
+                host.propagateChanges(toParent: record)
+            }
+            record.targetDisplay = NSNumber(value: preferences.target.rawValue)
+            record.displayStrategy = NSNumber(value: preferences.strategy.rawValue)
+            record.physicalDisplayID = preferences.physicalDisplayID
+            record.physicalDisplayName = preferences.physicalDisplayName
+            record.customResolutions = try? JSONEncoder().encode(preferences.customResolutions)
+            let index = preferences.selectedResolutionIndex
+            record.selectedResolutionIndex = NSNumber(value: preferences.customResolutions.indices.contains(index) ? index : -1)
+            host.customResolutions = preferences.customResolutions
+            host.selectedResolutionIndex = preferences.customResolutions.indices.contains(index) ? index : -1
+            saveDataSynchronously()
+        }
+    }
+
+    @objc(applyHostDisplaySettingsToStream:host:)
+    func applyHostDisplaySettings(to config: StreamConfiguration, host: TemporaryHost) {
+        let preferences = hostDisplayPreferences(for: host)
+        config.targetDisplay = preferences.target.rawValue
+        config.displayStrategy = preferences.strategy.rawValue
+        config.physicalDisplayID = preferences.physicalDisplayID
     }
 
     func updateAppsForExistingHost(_ host: TemporaryHost) {
@@ -289,5 +436,58 @@ final class DataManager: NSObject {
     private func fetchRecords<T: NSManagedObject>(_ entityName: String) -> [T] {
         let request = NSFetchRequest<T>(entityName: entityName)
         return (try? managedObjectContext.fetch(request)) ?? []
+    }
+}
+
+/// Recognizes the previous 1.0 schema while keeping the project's model version unchanged.
+@objc final class HostDisplayStoreCompatibility: NSObject {
+    @objc(prepareStoreAtURL:type:model:error:)
+    static func prepareStore(at url: URL, type: String, model: NSManagedObjectModel) throws {
+        guard FileManager.default.fileExists(atPath: url.path) else { return }
+        let metadata = try NSPersistentStoreCoordinator.metadataForPersistentStore(
+            ofType: type, at: url, options: nil
+        )
+        guard !model.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) else { return }
+        // Recognize historical 1.0 schemas without introducing a new model version.
+        let identityAttributes: Set<String> = ["isFs"]
+        let resolutionAttributes = identityAttributes.union(["customResolutions", "selectedResolutionIndex"])
+        let clipboardAttributes: Set<String> = [
+            "clipboardTextImagesEnabled", "clipboardHostFileCopyEnabled", "clipboardTransferLimitMBps"
+        ]
+        let historicalAttributes: [Set<String>] = [
+            [],
+            identityAttributes,
+            resolutionAttributes,
+            resolutionAttributes.union(["displayStrategy"]),
+            resolutionAttributes.union(["displayStrategy", "targetDisplay", "physicalDisplayID", "physicalDisplayName"])
+        ]
+        // Recognize stores created before optional Host metadata additions too.
+        // Model names stay at 1.0; these source schemas exist only in memory.
+        let virtualIPAttribute: Set<String> = ["virtualIP"]
+        let removedAttributes = historicalAttributes.flatMap { attributes in
+            [attributes, attributes.union(clipboardAttributes), attributes.union(virtualIPAttribute),
+             attributes.union(clipboardAttributes).union(virtualIPAttribute)]
+        }
+        let source = removedAttributes.lazy.compactMap { removed -> NSManagedObjectModel? in
+            let candidate = model.copy() as! NSManagedObjectModel
+            guard let host = candidate.entitiesByName["Host"] else { return nil }
+            host.properties.removeAll { removed.contains($0.name) }
+            return candidate.isConfiguration(withName: nil, compatibleWithStoreMetadata: metadata) ? candidate : nil
+        }.first
+        // Other historical schemas continue through Core Data's existing migration path.
+        guard let source else { return }
+        let mapping = try NSMappingModel.inferredMappingModel(forSourceModel: source, destinationModel: model)
+        let temporaryURL = url.deletingLastPathComponent().appendingPathComponent(UUID().uuidString + ".display-migration")
+        let coordinator = NSPersistentStoreCoordinator(managedObjectModel: model)
+        defer { try? coordinator.destroyPersistentStore(at: temporaryURL, ofType: type, options: nil) }
+        let migration = NSMigrationManager(sourceModel: source, destinationModel: model)
+        try migration.migrateStore(
+            from: url, sourceType: type, options: nil, with: mapping,
+            toDestinationURL: temporaryURL, destinationType: type, destinationOptions: nil
+        )
+        try coordinator.replacePersistentStore(
+            at: url, destinationOptions: nil, withPersistentStoreFrom: temporaryURL,
+            sourceOptions: nil, ofType: type
+        )
     }
 }
