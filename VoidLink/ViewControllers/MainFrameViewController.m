@@ -1361,7 +1361,7 @@ static NSMutableSet* hostList;
     if (host.usesUSBStreamTunnel) {
         bitrateKbps = MIN(bitrateKbps, (NSInteger)USBStreamMaxBitrateKbps);
     }
-    return [FoundationSunUtils requestBitrateForHost:host bitrate:bitrateKbps clientName:@"unknown"];
+    return [FoundationSunUtils requestBitrateForHost:host bitrate:bitrateKbps clientName:@"VoidLink"];
 }
 
 - (HttpResponse* )requestToQuitApp:(TemporaryApp* )app{
