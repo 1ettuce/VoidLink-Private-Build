@@ -12,6 +12,7 @@
 
 - (void)populateWithData:(NSData *)data;
 - (NSSet*) getAppList;
+- (BOOL)advertisesMenuCommand:(NSString *)commandID forAppID:(NSString *)appID;
 - (BOOL) isStatusOk;
 
 @end

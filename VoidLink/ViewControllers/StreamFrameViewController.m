@@ -25,6 +25,8 @@
 #if !TARGET_OS_TV
 #import "CustomEdgeSlideGestureRecognizer.h"
 #import "CustomTapGestureRecognizer.h"
+#import "HttpManager.h"
+#import "AppListResponse.h"
 #endif
 #import "LocalizationHelper.h"
 #import "VoidLink-Swift.h"
@@ -123,6 +125,8 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     UIInterfaceOrientationMask _orientationStepTarget;
     CFTimeInterval _orientationStepTime;
     BOOL _streamOrientationLockEnded;
+    BOOL _pcPowerAvailable;
+    HttpManager *_pcPowerRequest;
     // Foldable iPhones: ask the host for a new resolution when the stream view changes shape.
     BOOL _dynamicResolutionActive;
     double _streamPixelsPerPoint;
@@ -130,6 +134,9 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     int _requestedStreamHeight;
     CFTimeInterval _lastResolutionRequestTime;
     BOOL _resolutionRequestScheduled;
+    NSTimer *_resolutionCheckTimer;
+    BOOL _resolutionCheckDeferred;
+    BOOL _resolutionSendFailed;
 #endif
     CGPoint _appliedRestingOffset; // last portrait stream position applied at 1x
     uint16_t overlayLevel;
@@ -1761,6 +1768,8 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [_streamView saveStreamingGameProfileChanges];
 
 #if !TARGET_OS_TV
+    [_pcPowerRequest cancelRequests];
+    _pcPowerRequest = nil;
 #endif
 }
 
@@ -1895,6 +1904,101 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [self returnToMainFrame];
 }
 
+#if !TARGET_OS_TV
+- (BOOL)canRequestPCPower {
+    return _pcPowerAvailable && !_pcPowerRequest && self.viewIfLoaded.window != nil &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+        _streamConfig.serverCert.length > 0 && _streamConfig.host.length > 0 && _streamConfig.httpsPort != 0;
+}
+
+- (void)requestPCPowerCommand:(NSString *)commandID {
+    if (![self canRequestPCPower]) return;
+    HttpManager *http = [[HttpManager alloc] initWithAddress:_streamConfig.host
+                                                  httpsPort:_streamConfig.httpsPort
+                                                 serverCert:_streamConfig.serverCert];
+    http.requiresPinnedServer = YES;
+    _pcPowerRequest = http;
+    NSString *appID = [_streamConfig.appID copy];
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL sleep = commandID.length == 0;
+        BOOL supported = sleep;
+        BOOL missingCommand = NO;
+        if (!sleep) {
+            AppListResponse *apps = [AppListResponse new];
+            NSURLRequest *list = [http newHttpsRequestForPath:@"/applist" queryItems:@[] timeout:4];
+            [http executeRequestSynchronously:[HttpRequest requestForResponse:apps withUrlRequest:list]
+                                    deadline:dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)];
+            supported = apps.isStatusOk && [apps advertisesMenuCommand:commandID forAppID:appID];
+            missingCommand = apps.isStatusOk && !supported;
+        }
+        BOOL acknowledged = NO;
+        if (supported) {
+            // These endpoints have side effects. Do not retry or fall back to HTTP.
+            NSArray *items = sleep ? @[] : @[[NSURLQueryItem queryItemWithName:@"cmdId" value:commandID]];
+            NSString *tag = sleep ? @"pcsleep" : @"supercmd";
+            NSURLRequest *request = [http newHttpsRequestForPath:[@"/" stringByAppendingString:tag]
+                                                     queryItems:items timeout:5];
+            HttpResponse *response = [HttpResponse new];
+            [http executeRequestSynchronously:[HttpRequest requestForResponse:response withUrlRequest:request]
+                                    deadline:dispatch_time(DISPATCH_TIME_NOW, 6 * NSEC_PER_SEC)];
+            acknowledged = response.isStatusOk && [[response getStringTag:tag] isEqualToString:@"1"];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            typeof(self) controller = weakSelf;
+            if (!controller || controller->_pcPowerRequest != http) return;
+            controller->_pcPowerRequest = nil;
+            if (acknowledged || ![controller canRequestPCPower] || controller.presentedViewController) return;
+            NSString *message = missingCommand
+                ? [LocalizationHelper localizedStringForKey:@"The PC has no matching power command for this desktop."]
+                : [LocalizationHelper localizedStringForKey:@"Could not confirm the request. Check the PC before trying again."];
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:[LocalizationHelper localizedStringForKey:@"PC Power"]
+                                                                           message:message preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:[LocalizationHelper localizedStringForKey:@"OK"]
+                                                      style:UIAlertActionStyleDefault handler:nil]];
+            [controller presentViewController:alert animated:YES completion:nil];
+        });
+    });
+}
+
+- (void)showPCPowerMenu {
+    if (![self canRequestPCPower] || self.presentedViewController) return;
+    NSString *title = [LocalizationHelper localizedStringForKey:@"PC Power"];
+    NSString *cancel = [LocalizationHelper localizedStringForKey:@"Cancel"];
+    UIAlertController *menu = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak UIAlertController *weakMenu = menu;
+    __weak typeof(self) weakSelf = self;
+    void (^add)(NSString *, NSString *, NSString *, BOOL) = ^(NSString *label, NSString *message, NSString *commandID, BOOL destructive) {
+        UIAlertActionStyle style = destructive ? UIAlertActionStyleDestructive : UIAlertActionStyleDefault;
+        [menu addAction:[UIAlertAction actionWithTitle:label style:style handler:^(UIAlertAction *action) {
+            [AlertControllerUtil afterActionDismissalOf:weakMenu then:^{
+                typeof(self) controller = weakSelf;
+                if (![controller canRequestPCPower] || controller.presentedViewController) return;
+                UIAlertController *prompt = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
+                [prompt addAction:[UIAlertAction actionWithTitle:cancel style:UIAlertActionStyleCancel handler:nil]];
+                [prompt addAction:[UIAlertAction actionWithTitle:label style:style handler:^(UIAlertAction *confirm) {
+                    [weakSelf requestPCPowerCommand:commandID];
+                }]];
+                [controller presentViewController:prompt animated:YES completion:nil];
+            }];
+        }]];
+    };
+    add([LocalizationHelper localizedStringForKey:@"Sleep"],
+        [LocalizationHelper localizedStringForKey:@"Put the PC to sleep? The stream will disconnect."], nil, NO);
+    add([LocalizationHelper localizedStringForKey:@"Lock"],
+        [LocalizationHelper localizedStringForKey:@"Lock Windows? You may need to sign in again."], @"VLlock0001", NO);
+    add([LocalizationHelper localizedStringForKey:@"Restart"],
+        [LocalizationHelper localizedStringForKey:@"Restart this PC? Save your work first. The stream will disconnect."], @"VLboot0001", YES);
+    add([LocalizationHelper localizedStringForKey:@"Shut Down"],
+        [LocalizationHelper localizedStringForKey:@"Shut down this PC? Save your work first. The stream will disconnect."], @"VLoff00001", YES);
+    [menu addAction:[UIAlertAction actionWithTitle:cancel style:UIAlertActionStyleCancel handler:nil]];
+    menu.popoverPresentationController.sourceView = self.view;
+    menu.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.view.bounds), CGRectGetMidY(self.view.bounds), 1, 1);
+    menu.popoverPresentationController.permittedArrowDirections = 0;
+    [self presentViewController:menu animated:YES completion:nil];
+}
+#endif
+
 - (void)disconnectAndQuitApp{
     [self returnToMainFrame];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)),
@@ -1927,6 +2031,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
         [self->_controllerSupport connectionEstablished];
 #if !TARGET_OS_TV
         [self beginDynamicStreamResolution];
+        self->_pcPowerAvailable = !self->_streamOrientationLockEnded;
         [FoundationClipboardUI attachToStreamViewController:self];
 #endif
 
@@ -2589,6 +2694,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 // is in the other orientation, meaning the view is about to rotate.
 - (BOOL)applyStreamOrientationForViewSize:(CGSize)size {
     if (!PublicUtils.isIPhone || _streamOrientationLockEnded) return NO;
+    if ([self isResizedInBackground]) return NO;
 
     UIWindow *window = _deviceWindow ?: self.viewIfLoaded.window ?: self.navigationController.viewIfLoaded.window;
     if (!window || size.width < 1 || size.height < 1) return NO;
@@ -2719,6 +2825,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
 // Remember the pixel density of this stream so later screen shapes keep the same sharpness.
 - (void)beginDynamicStreamResolution {
+    if (_streamOrientationLockEnded) return;
     CGSize viewSize = self.view.bounds.size;
     int streamWidth = self.streamConfig.width;
     int streamHeight = self.streamConfig.height;
@@ -2731,6 +2838,10 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
 
     // The screen may have changed shape while connecting (unfolded, or turned by the orientation setting).
     [self requestStreamResolutionForViewSize:viewSize];
+    // A resumed desktop can still be sending the size of the previous screen.
+    if (PublicUtils.isFoldableRAMCached && !_resolutionCheckTimer && !_resolutionRequestScheduled) {
+        [self scheduleResolutionCheck];
+    }
 }
 
 // iPhone Duo stream resolutions, chosen in the menu (Stream Resolution). Native screens in
@@ -2782,13 +2893,44 @@ static BOOL VLStreamOrientationIsLandscape(BOOL unfolded) {
     return CGSizeMake(width, height);
 }
 
+// In the background iOS can lay the app out at both the folded and the unfolded size (app
+// switcher snapshots). That is not a fold, so the host must not switch for it. A real fold only
+// makes the app inactive, and applicationDidBecomeActive settles the final size on return.
+- (BOOL)isResizedInBackground {
+    return UIApplication.sharedApplication.applicationState == UIApplicationStateBackground;
+}
+
+// A successful control send does not mean the host has finished switching its display.
+// Give the VDD and encoder time to settle, then compare the IDR dimensions once.
+- (void)scheduleResolutionCheck {
+    [_resolutionCheckTimer invalidate];
+    _resolutionCheckDeferred = NO;
+    __weak typeof(self) weakSelf = self;
+    _resolutionCheckTimer = [NSTimer scheduledTimerWithTimeInterval:1.8 repeats:NO block:^(NSTimer *timer) {
+        typeof(self) controller = weakSelf;
+        if (!controller || controller->_resolutionCheckTimer != timer) return;
+        controller->_resolutionCheckTimer = nil;
+        if (!controller->_dynamicResolutionActive) return;
+        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+            controller->_resolutionCheckDeferred = YES;
+            return;
+        }
+        [controller requestStreamResolutionForViewSize:controller.view.bounds.size verifying:YES];
+    }];
+}
+
 // Foldable iPhones: ask the host for the resolution of the folded or unfolded screen in the
 // orientation chosen in the menu for it. It follows the setting, not the view's current turn, so
 // each fold or unfold switches the host once, even while iOS has not rotated the view yet.
 // Called with the target size as soon as a resize starts, so the host switches while the phone
 // animates.
 - (void)requestStreamResolutionForViewSize:(CGSize)viewSize {
+    [self requestStreamResolutionForViewSize:viewSize verifying:NO];
+}
+
+- (void)requestStreamResolutionForViewSize:(CGSize)viewSize verifying:(BOOL)verifying {
     if (!_dynamicResolutionActive || !PublicUtils.isFoldableRAMCached) return;
+    if ([self isResizedInBackground]) return;
     if (_extWindow != nil) return; // video is shown on an external display
     if (_settings.framePacingMode.intValue == FramePacingModeInterpolation) return;
     if (viewSize.width < 1 || viewSize.height < 1 || _streamPixelsPerPoint <= 0) return;
@@ -2816,7 +2958,21 @@ static BOOL VLStreamOrientationIsLandscape(BOOL unfolded) {
         }
     }
     if (width < 64 || height < 64) return;
-    if (width == _requestedStreamWidth && height == _requestedStreamHeight) return;
+    BOOL sameTarget = width == _requestedStreamWidth && height == _requestedStreamHeight;
+    if (verifying) {
+        // A newer transition owns any new target. Never replay an old one.
+        if (!sameTarget || _resolutionRequestScheduled) return;
+        VideoDecoderRenderer *renderer = _streamMan.videoRenderer;
+        if (!renderer) return;
+        CMVideoDimensions received = renderer.receivedVideoDimensions;
+        if (received.width == width && received.height == height) return;
+        if (!_resolutionSendFailed && (received.width <= 0 || received.height <= 0)) return;
+        NSLog(@"[fold] retry once: received %dx%d, expected %dx%d",
+              received.width, received.height, width, height);
+    } else if (sameTarget) {
+        if (_resolutionCheckDeferred) [self scheduleResolutionCheck];
+        return;
+    }
 
     // The host needs about 0.3 s to switch its display; a second change inside that window can
     // leave its capture on the old size. Space requests out and send the latest size afterwards.
@@ -2837,14 +2993,21 @@ static BOOL VLStreamOrientationIsLandscape(BOOL unfolded) {
     NSLog(@"[fold] resolution request: view %.0fx%.0f, stream %dx%d -> %dx%d%s (rc %d)",
           viewSize.width, viewSize.height, _requestedStreamWidth, _requestedStreamHeight, width, height,
           preset ? " preset" : "", rc);
-    if (rc == 0) {
-        _requestedStreamWidth = width;
-        _requestedStreamHeight = height;
-    }
+    // Record attempts as well as successful sends so layout callbacks cannot retry in a loop.
+    _requestedStreamWidth = width;
+    _requestedStreamHeight = height;
+    _resolutionSendFailed = rc != 0;
+    if (!verifying) [self scheduleResolutionCheck];
 }
 
 - (void)endStreamOrientationLock {
+    _pcPowerAvailable = NO;
+    [_pcPowerRequest cancelRequests];
+    _pcPowerRequest = nil;
     _dynamicResolutionActive = NO;
+    [_resolutionCheckTimer invalidate];
+    _resolutionCheckTimer = nil;
+    _resolutionCheckDeferred = NO;
     _streamOrientationLockEnded = YES;
     if (_streamOrientationMask == 0) return;
 

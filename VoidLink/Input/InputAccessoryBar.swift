@@ -8,6 +8,20 @@
 
 import UIKit
 import CoreData
+#if !os(tvOS)
+import UniformTypeIdentifiers
+
+@available(iOS 16.0, *)
+private final class PhonePasteTarget: NSObject, UIPasteConfigurationSupporting {
+    var pasteConfiguration: UIPasteConfiguration? = UIPasteConfiguration(acceptableTypeIdentifiers: [
+        UTType.fileURL.identifier, UTType.url.identifier, UTType.image.identifier,
+        UTType.pdf.identifier, UTType.plainText.identifier, UTType.data.identifier
+    ])
+    func paste(itemProviders: [NSItemProvider]) {
+        FoundationClipboardUI.pasteFromPhone(itemProviders)
+    }
+}
+#endif
 
 @available(iOS 13.0, *)
 @objc
@@ -507,6 +521,8 @@ final class InputAccessoryBar: UIView, UIScrollViewDelegate, WidgetPickerViewCon
     @objc weak var delegate: InputAccessoryBarDelegate?
 
     private let closeButton = InputAccessoryCapsuleButton(kind: .circular(symbolName: "xmark"))
+    private var phonePasteControl: UIView?
+    private var phonePasteTarget: NSObject?
     private let addButton = InputAccessoryCapsuleButton(kind: .circular(symbolName: "plus"))
     private let scrollView = UIScrollView()
     private let stackView = UIStackView()
@@ -591,7 +607,11 @@ final class InputAccessoryBar: UIView, UIScrollViewDelegate, WidgetPickerViewCon
 
         closeButton.frame = CGRect(x: closeX, y: sideY, width: sideSize, height: sideSize)
 
-        let contentStartX = closeButton.frame.maxX + InputAccessoryBarMetrics.interSectionSpacing
+        var contentStartX = closeButton.frame.maxX + InputAccessoryBarMetrics.interSectionSpacing
+        if let paste = phonePasteControl {
+            paste.frame = CGRect(x: contentStartX, y: sideY, width: sideSize, height: sideSize)
+            contentStartX = paste.frame.maxX + InputAccessoryBarMetrics.interSectionSpacing
+        }
         let maxAddX = bounds.width - trailingInset - sideSize
         let contentWidth = measuredStackWidth()
         let idealAddX = contentStartX + contentWidth + InputAccessoryBarMetrics.interSectionSpacing
@@ -636,6 +656,22 @@ final class InputAccessoryBar: UIView, UIScrollViewDelegate, WidgetPickerViewCon
         addButton.addTarget(self, action: #selector(handleAddTap), for: .touchUpInside)
 
         addSubview(closeButton)
+#if !os(tvOS)
+        if #available(iOS 16.0, *), FoundationClipboardSession.current?.available == true {
+            let config = UIPasteControl.Configuration()
+            config.displayMode = .iconOnly
+            config.cornerStyle = .capsule
+            config.baseBackgroundColor = .secondarySystemFill
+            config.baseForegroundColor = .label
+            let paste = UIPasteControl(configuration: config)
+            let target = PhonePasteTarget()
+            phonePasteTarget = target
+            paste.target = target
+            paste.accessibilityLabel = "Paste from iPhone".localized
+            phonePasteControl = paste
+            addSubview(paste)
+        }
+#endif
         addSubview(scrollView)
         addSubview(addButton)
         scrollView.addSubview(stackView)

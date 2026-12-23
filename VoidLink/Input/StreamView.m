@@ -103,6 +103,7 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
     NSDictionary<NSString *, NSNumber *> *dictCodes;
 #if !TARGET_OS_TV
     CustomTapGestureRecognizer *keyboardToggleRecognizer;
+    UITapGestureRecognizer *sendFilesRecognizer;
 #endif
     UIPanGestureRecognizer *discreteMouseWheelRecognizer;
     UIPanGestureRecognizer *continuousMouseWheelRecognizer;
@@ -201,6 +202,16 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
     
     isInputingText = false;
     [self refreshKeyboardToggleRecognizer:settings.keyboardToggleFingers.intValue]; //will be
+#if !TARGET_OS_TV
+    [sendFilesRecognizer.view removeGestureRecognizer:sendFilesRecognizer];
+    // Use the stream surface itself so controller buttons and the keyboard do not count.
+    sendFilesRecognizer = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(showPCUpload:)];
+    sendFilesRecognizer.numberOfTouchesRequired = 4;
+    sendFilesRecognizer.allowedTouchTypes = @[@(UITouchTypeDirect)];
+    sendFilesRecognizer.delaysTouchesBegan = NO;
+    sendFilesRecognizer.delaysTouchesEnded = NO;
+    [self addGestureRecognizer:sendFilesRecognizer];
+#endif
     keyboardToggleTip = [[UILabel alloc] init];
     // keyboardToggleTip.frame = CGRectMake(0, 0, 35, 100);
     keyboardToggleTip.backgroundColor = [[UIColor blackColor] colorWithAlphaComponent:0.5];
@@ -337,7 +348,8 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
             break;
         case TouchModeAbsolute:
             self->touchHandler = [[AbsoluteTouchHandler alloc] initWithView:self andSettings:settings];
-            keyboardToggleRecognizer.immediateTriggering = true; //triggers signal in touchesBegan callback stage
+            // Wait for lift-off on three-finger taps so a fourth finger can still arrive.
+            keyboardToggleRecognizer.immediateTriggering = keyboardToggleRecognizer.numberOfTouchesRequired > 4;
             break;
         case TouchModeDisabled:
             self->touchHandler = nil;
@@ -351,13 +363,22 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
 #endif
 }
 
+#if !TARGET_OS_TV
+- (void)showPCUpload:(UIGestureRecognizer *)recognizer {
+    if (recognizer.state == UIGestureRecognizerStateRecognized && self.window &&
+        !_streamFrameVC.presentedViewController) {
+        [FoundationClipboardUI sendFiles];
+    }
+}
+#endif
+
 - (void)refreshKeyboardToggleRecognizer:(uint8_t)numberOfTouches{
 #if TARGET_OS_TV
     (void)numberOfTouches;
 #else
     [self->_streamFrameTopLayerView removeGestureRecognizer:keyboardToggleRecognizer];
     keyboardToggleRecognizer = [[CustomTapGestureRecognizer alloc] initWithTarget:self action:@selector(toggleKeyboard)];
-    keyboardToggleRecognizer.numberOfTouchesRequired = numberOfTouches; //will be changed accordinly by touch modes.
+    keyboardToggleRecognizer.numberOfTouchesRequired = numberOfTouches == 4 ? 3 : numberOfTouches;
     keyboardToggleRecognizer.tapDownTimeThreshold = 0.2; // tap down time threshold in seconds.
     keyboardToggleRecognizer.delaysTouchesBegan = NO;
     keyboardToggleRecognizer.delaysTouchesEnded = NO;
@@ -434,6 +455,13 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
 #if TARGET_OS_TV
     (void)notification;
 #else
+    // Keyboard notifications are process-wide; only our own active text field may lift the stream.
+    // (from upstream ce1c06e4)
+    NSNumber *localKeyboard = notification.userInfo[UIKeyboardIsLocalUserInfoKey];
+    if (!keyInputField.isFirstResponder || !self.window || keyInputField.window != self.window ||
+        (localKeyboard && !localKeyboard.boolValue)) {
+        return;
+    }
     // NSLog(@"keyboard will show markmark %f", CACurrentMediaTime());
     dockedKeyboardActionDetected = true;
     NSLog(@"keyboard will show markmark %d", isInputingText);
@@ -507,6 +535,7 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
         
         HeightViewLiftedTo = totalKeyboardHeight - keyboardToggleRecognizer.lowestTouchPointHeight + [PublicUtils screenForView:self].bounds.size.height * (useDesignatedKeyboardHeight ? 0.1 : 0.15); // lift the StreamView to the height of lowest touch point of multi-finger tap gesture, while reserving the view of 1/10 screen height for remote typing.
         if(HeightViewLiftedTo < 0) HeightViewLiftedTo = 0;  // set HeightViewLiftedTo to 0 if it is high enough and not going to be covered by keyboard.
+        _originalFrame = self.frame; // may have been recorded before a rotation or fold
         CGRect liftedStreamFrame = self.frame;
         liftedStreamFrame.origin.y -= HeightViewLiftedTo;
         self.frame = liftedStreamFrame;
@@ -595,7 +624,7 @@ static NSString * const KeyboardInputSentinel = @"\u200B";
     dockedKeyboardActionDetected = true;
     // NSLog(@"keyboard will hide markmark %f", CACurrentMediaTime());
 
-    keyboardToggleRecognizer.numberOfTouchesRequired = settings.keyboardToggleFingers.intValue; // reset this number
+    keyboardToggleRecognizer.numberOfTouchesRequired = settings.keyboardToggleFingers.intValue == 4 ? 3 : settings.keyboardToggleFingers.intValue;
     if(keyboardLiftedByCursorMode){
         // the stream view's frame was never moved in this mode; give the full viewport back to the zoom handler
         keyboardLiftedByCursorMode = NO;

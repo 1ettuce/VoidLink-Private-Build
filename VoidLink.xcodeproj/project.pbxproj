@@ -287,6 +287,7 @@
 		F5C11000000000000000000B /* FoundationClipboardProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5C110000000000000000001 /* FoundationClipboardProtocol.swift */; };
 		F5C11000000000000000000C /* FoundationClipboardHTTP.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5C110000000000000000002 /* FoundationClipboardHTTP.swift */; };
 		F5C11000000000000000000D /* ClipboardHelper.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5C110000000000000000003 /* ClipboardHelper.swift */; };
+		F5C1100000000000000000AD /* FoundationPCUpload.swift in Sources */ = {isa = PBXBuildFile; fileRef = F5C1100000000000000000A3 /* FoundationPCUpload.swift */; };
 		F74BEF9C2C1A705600224667 /* OpenSSL in Frameworks */ = {isa = PBXBuildFile; productRef = F74BEF9B2C1A705600224667 /* OpenSSL */; };
 		FB1A674D2131E65900507771 /* KeyboardSupport.m in Sources */ = {isa = PBXBuildFile; fileRef = FB1A674C2131E65900507771 /* KeyboardSupport.m */; };
 		FB1D599A1BBCCD7E00F482CA /* AppCollectionView.m in Sources */ = {isa = PBXBuildFile; fileRef = FB1D59991BBCCD7E00F482CA /* AppCollectionView.m */; };
@@ -572,6 +573,7 @@
 		F5C110000000000000000001 /* FoundationClipboardProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundationClipboardProtocol.swift; sourceTree = "<group>"; };
 		F5C110000000000000000002 /* FoundationClipboardHTTP.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundationClipboardHTTP.swift; sourceTree = "<group>"; };
 		F5C110000000000000000003 /* ClipboardHelper.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipboardHelper.swift; sourceTree = "<group>"; };
+		F5C1100000000000000000A3 /* FoundationPCUpload.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FoundationPCUpload.swift; sourceTree = "<group>"; };
 		FB1A674B2131E65900507771 /* KeyboardSupport.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = KeyboardSupport.h; sourceTree = "<group>"; };
 		FB1A674C2131E65900507771 /* KeyboardSupport.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = KeyboardSupport.m; sourceTree = "<group>"; };
 		FB1A675F2132419700507771 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/Main.storyboard; sourceTree = "<group>"; };
@@ -1242,6 +1244,7 @@
 				F5C110000000000000000001 /* FoundationClipboardProtocol.swift */,
 				F5C110000000000000000002 /* FoundationClipboardHTTP.swift */,
 				F5C110000000000000000003 /* ClipboardHelper.swift */,
+				F5C1100000000000000000A3 /* FoundationPCUpload.swift */,
 				E82000000000000000000003 /* FoundationSunUtils.swift */,
 				FB89460F19F646E200339C8A /* HttpManager.h */,
 				FB89461019F646E200339C8A /* HttpManager.m */,
@@ -1685,6 +1688,7 @@
 				F5C11000000000000000000B /* FoundationClipboardProtocol.swift in Sources */,
 				F5C11000000000000000000C /* FoundationClipboardHTTP.swift in Sources */,
 				F5C11000000000000000000D /* ClipboardHelper.swift in Sources */,
+				F5C1100000000000000000AD /* FoundationPCUpload.swift in Sources */,
 				E82000000000000000000004 /* FoundationSunUtils.swift in Sources */,
 				D7319C4B31AF000100000002 /* HostSettingsSwiftUI.swift in Sources */,
 				A5E771022FFF100100000002 /* SettingsSwiftUI.swift in Sources */,

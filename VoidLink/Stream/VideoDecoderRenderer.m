@@ -45,6 +45,7 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
                               int write_seq_header);
 
 @interface VideoDecoderRenderer ()
+@property (atomic, readwrite) CMVideoDimensions receivedVideoDimensions;
 @property (atomic, readwrite) VideoDecoderOutputFormat decoderOutputFormat;
 - (void)startOrRestartFrameInterpolation;
 - (void)stopFrameInterpolation;
@@ -1219,6 +1220,15 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
         if (_formatDesc != NULL) {
             CMVideoDimensions dimensions = CMVideoFormatDescriptionGetDimensions(_formatDesc);
             if (dimensions.width > 0 && dimensions.height > 0) {
+                // The encoder can pad a non-block-aligned Duo mode. Measure the visible
+                // pixels without anamorphic scaling. Only the size crosses thread boundaries.
+                CGSize visible = CMVideoFormatDescriptionGetPresentationDimensions(_formatDesc, false, true);
+                CMVideoDimensions received = dimensions;
+                if (visible.width > 0 && visible.height > 0 &&
+                    visible.width <= dimensions.width && visible.height <= dimensions.height) {
+                    received = (CMVideoDimensions){(int32_t)lround(visible.width), (int32_t)lround(visible.height)};
+                }
+                self.receivedVideoDimensions = received;
                 float newAspectRatio = (float)dimensions.width / (float)dimensions.height;
                 if (fabsf(newAspectRatio - _decodedAspectRatio) > 0.001f) {
                     Log(LOG_I, @"Resolution change detected in IDR frame: %dx%d (aspect ratio %.4f -> %.4f)",

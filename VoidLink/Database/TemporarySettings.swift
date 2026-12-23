@@ -262,7 +262,9 @@ class TemporarySettings: NSObject {
 
         // MARK: Gestures
 
+        // Four-finger taps now open PC uploads. Keep existing keyboard shortcuts usable.
         keyboardToggleFingers = settings.keyboardToggleFingers
+        if keyboardToggleFingers?.intValue == 4 { keyboardToggleFingers = 3 }
         slideToSettingsScreenEdge = settings.slideToSettingsScreenEdge
         slideToSettingsDistance = settings.slideToSettingsDistance
         edgeSlidingSensitivity = settings.edgeSlidingSensitivity

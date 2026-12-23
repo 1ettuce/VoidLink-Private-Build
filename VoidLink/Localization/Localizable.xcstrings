@@ -29333,6 +29333,499 @@
         }
       }
     },
+    "PC Power" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC Power"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC 전원"
+          }
+        }
+      }
+    },
+    "Sleep, Lock, Restart, Shut Down" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleep, Lock, Restart, Shut Down"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "절전 · 잠금 · 재시작 · 종료"
+          }
+        }
+      }
+    },
+    "Sleep" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sleep"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "절전"
+          }
+        }
+      }
+    },
+    "Lock" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lock"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "잠금"
+          }
+        }
+      }
+    },
+    "Restart" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "재시작"
+          }
+        }
+      }
+    },
+    "Shut Down" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shut Down"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "종료"
+          }
+        }
+      }
+    },
+    "Put the PC to sleep? The stream will disconnect." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Put the PC to sleep? The stream will disconnect."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC를 절전 모드로 전환할까요? 스트리밍 연결이 끊어집니다."
+          }
+        }
+      }
+    },
+    "Lock Windows? You may need to sign in again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lock Windows? You may need to sign in again."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windows를 잠글까요? 다시 로그인해야 할 수 있습니다."
+          }
+        }
+      }
+    },
+    "Restart this PC? Save your work first. The stream will disconnect." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Restart this PC? Save your work first. The stream will disconnect."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC를 재시작할까요? 작업을 먼저 저장하세요. 스트리밍 연결이 끊어집니다."
+          }
+        }
+      }
+    },
+    "Shut down this PC? Save your work first. The stream will disconnect." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Shut down this PC? Save your work first. The stream will disconnect."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC를 종료할까요? 작업을 먼저 저장하세요. 스트리밍 연결이 끊어집니다."
+          }
+        }
+      }
+    },
+    "The PC has no matching power command for this desktop." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The PC has no matching power command for this desktop."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 데스크톱에 해당 전원 명령이 등록되어 있지 않습니다."
+          }
+        }
+      }
+    },
+    "Could not confirm the request. Check the PC before trying again." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not confirm the request. Check the PC before trying again."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "요청 결과를 확인하지 못했습니다. 다시 시도하기 전에 PC 상태를 확인하세요."
+          }
+        }
+      }
+    },
+    "Choose a photo or file, or copy a link or text first." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose a photo or file, or copy a link or text first."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사진이나 파일을 선택하거나, 링크 또는 텍스트를 먼저 복사하세요."
+          }
+        }
+      }
+    },
+    "Select this file using Choose Files." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Select this file using Choose Files."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "이 파일은 ‘파일 선택’에서 직접 선택하세요."
+          }
+        }
+      }
+    },
+    "Could not send text to the PC." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Could not send text to the PC."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC로 텍스트를 보내지 못했습니다."
+          }
+        }
+      }
+    },
+    "Waiting for the PC…" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Waiting for the PC…"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC 응답 대기 중…"
+          }
+        }
+      }
+    },
+    "The PC did not confirm the transfer. Check Downloads before retrying." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The PC did not confirm the transfer. Check Downloads before retrying."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC에서 저장을 확인하지 못했습니다. 다시 보내기 전에 다운로드 폴더를 확인하세요."
+          }
+        }
+      }
+    },
+    "The PC could not save the file. Check its name and free space." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The PC could not save the file. Check its name and free space."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC에 파일을 저장하지 못했습니다. 파일 이름과 저장 공간을 확인하세요."
+          }
+        }
+      }
+    },
+    "Saved to Downloads → VoidLink" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Saved to Downloads → VoidLink"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "다운로드 → VoidLink에 저장했습니다."
+          }
+        }
+      }
+    },
+    "Sent to the PC clipboard" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sent to the PC clipboard"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC 클립보드로 보냈습니다."
+          }
+        }
+      }
+    },
+    "Send to PC" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Send to PC"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "PC로 보내기"
+          }
+        }
+      }
+    },
+    "Paste in File Explorer" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste in File Explorer"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일 탐색기에 붙여넣기"
+          }
+        }
+      }
+    },
+    "Files are saved in Downloads → VoidLink. Links and text go to the PC clipboard." : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Files are saved in Downloads → VoidLink. Links and text go to the PC clipboard."
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일은 다운로드 → VoidLink에 저장하고, 링크와 텍스트는 PC 클립보드로 보냅니다."
+          }
+        }
+      }
+    },
+    "Paste from iPhone" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Paste from iPhone"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "아이폰에서 붙여넣기"
+          }
+        }
+      }
+    },
+    "Choose Photos" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Choose Photos"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "사진 선택"
+          }
+        }
+      }
+    },
+    "File is too large" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "File is too large"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일이 너무 큽니다."
+          }
+        }
+      }
+    },
+    "Unsupported file" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unsupported file"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "지원하지 않는 파일입니다."
+          }
+        }
+      }
+    },
+    "Unable to prepare file" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to prepare file"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "파일을 준비하지 못했습니다."
+          }
+        }
+      }
+    },
+    "Invalid clipboard blob" : {
+      "extractionState" : "manual",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Invalid clipboard blob"
+          }
+        },
+        "ko" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "전송된 데이터가 올바르지 않습니다."
+          }
+        }
+      }
+    },
     "Send Files" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -30705,7 +31198,7 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Soft keyboard gesture is able to locate the remote typing area by the lowest touch point of your tap gesture to lift the stream view to proper height.\nCheck the online document for details."
+            "value" : "The keyboard gesture uses your lowest touch point to move the typing area above the keyboard. Tap with four fingers to send a link, photo or file to your PC."
           }
         },
         "zh-Hans" : {
@@ -30729,7 +31222,7 @@
         "ko" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "화면 키보드 제스처는 탭한 손가락 중 가장 아래 지점으로 원격 입력 위치를 찾아서, 스트리밍 화면을 알맞은 높이로 올려 줘요.\n자세한 건 온라인 문서를 보세요."
+            "value" : "키보드 제스처를 쓰면 가장 아래에 닿은 손가락을 기준으로 입력 위치가 키보드 위에 보이도록 화면을 올려 줍니다. 네 손가락으로 탭하면 링크, 사진, 파일을 PC로 보낼 수 있습니다."
           }
         }
       }

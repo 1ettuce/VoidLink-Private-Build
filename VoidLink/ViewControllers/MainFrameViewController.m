@@ -31,6 +31,11 @@
 #import "Plot.h"
 #if !TARGET_OS_TV
 #import "CustomEdgeSlideGestureRecognizer.h"
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <stddef.h>
+#include <string.h>
 #endif
 #import "VoidLink-Swift.h"
 
@@ -54,12 +59,13 @@
 @property (nonatomic, strong, readwrite) DeeplinkCoordinator *deeplinkCoordinator;
 @end
 
-#if TARGET_OS_TV
 #if !TARGET_OS_TV
 @interface MainFrameViewController () <SingleHostHomeDelegate>
+- (void)checkPendingHomeWake;
+- (TemporaryHost *)singleHostHomeCandidate;
+- (BOOL)selectDuoQualityForHost:(TemporaryHost *)host;
 @end
-#endif
-
+#else
 @interface MainFrameViewController (TVProfileSelector)
 - (void)openGameProfileSeletorWithAnimated:(bool)animated;
 @end
@@ -131,6 +137,9 @@ static NSArray<UIBarButtonItem *> *VLBarButtonItems(UIBarButtonItem *first, UIBa
     UIViewController *_singleHostHome;
     TemporaryHost *_singleHomeHost;
     BOOL _singleHostHomeActive;
+    NSString *_wakingHostUUID;
+    NSTimer *_wakeDeadline;
+    BOOL _checkingWake;
     UIImage *_settingsButtonDefaultImage;
     UIEdgeInsets _settingsButtonDefaultInsets;
 #endif
@@ -1152,6 +1161,11 @@ static NSMutableSet* hostList;
 
 - (void) prepareToStreamApp:(TemporaryApp *)app {
 #if !TARGET_OS_TV
+    [self singleHostHomeCancelWake];
+    // Recheck the chosen transport just before launch, including shortcut launches.
+    if ([app.host.uuid isEqualToString:[self singleHostHomeCandidate].uuid]) {
+        [self selectDuoQualityForHost:app.host];
+    }
     if (!_etStreamPreparation) _etStreamPreparation = [[EasyTierNetworkManager shared] beginCriticalActivity:@"stream_preparation"];
 #endif
     
@@ -1678,6 +1692,9 @@ static NSMutableSet* hostList;
     revealController.navBarMenuDelegate = self.settingsViewController;
     
     _settingsViewExpanded = position != FrontViewPositionLeft;
+#if !TARGET_OS_TV
+    if (_settingsViewExpanded) [self singleHostHomeCancelWake];
+#endif
     if (position == FrontViewPositionLeft) {
         if (@available(iOS 13.0, *)){
             self.settingsExpandedInStreamView = false;
@@ -1751,6 +1768,7 @@ static NSMutableSet* hostList;
         if (@available(iOS 13.0, *)) [ControllerNavigator persistUINavigationHighlight];
         [self.settingsViewController saveSettings];
 #if !TARGET_OS_TV
+        if (_singleHostHomeActive) [self selectDuoQualityForHost:_singleHomeHost];
         if (@available(iOS 17.0, *)) [(SingleHostHomeViewController *)_singleHostHome reloadQuickSettings];
 #endif
         _settingsButton.enabled = YES; // make sure these 2 buttons are enabled after closing setting view.
@@ -2875,6 +2893,9 @@ static NSMutableSet* hostList;
                                                  name: UIApplicationWillResignActiveNotification
                                                object: nil];
 #if !TARGET_OS_TV
+    // A hinge transition can briefly resign active without leaving the app.
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(homeDidEnterBackground:)
+                                               name:UIApplicationDidEnterBackgroundNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(usbTunnelOffersDidChange:)
                                                name:[USBStreamTunnel offersDidChangeNotification] object:nil];
     [self refreshUSBHostView];
@@ -2922,6 +2943,9 @@ static NSMutableSet* hostList;
 
 - (void)viewWillDisappear:(BOOL)animated{
     [super viewWillDisappear:animated];
+#if !TARGET_OS_TV
+    [self singleHostHomeCancelWake];
+#endif
     [_discoveryTitleAnimator pause];
     [_deeplinkCoordinator viewWillLeave];
     [_foregroundHostUpdateTimer invalidate];
@@ -3037,6 +3061,61 @@ static NSMutableSet* hostList;
     return pcs.count == 1 ? candidate : nil;
 }
 
+// Use the responding PC's actual subnet. Being on Wi-Fi alone says nothing about
+// whether this is the user's LAN. No SSID, location permission or probe is needed.
+static BOOL VLDuoDirectLANAddress(NSString *endpoint) {
+    NSString *address = [Utils addressPortStringToAddress:endpoint];
+    NSString *literal = [address componentsSeparatedByString:@"%"].firstObject;
+    if (!literal.length) return NO;
+    uint8_t peer[sizeof(struct in6_addr)];
+    int family = AF_INET;
+    if (inet_pton(AF_INET, literal.UTF8String, peer) != 1) {
+        family = AF_INET6;
+        if (inet_pton(AF_INET6, literal.UTF8String, peer) != 1) {
+            return [literal.lowercaseString hasSuffix:@".local"] || [literal.lowercaseString hasSuffix:@".local."];
+        }
+    }
+
+    struct ifaddrs *interfaces = NULL;
+    if (getifaddrs(&interfaces) != 0) return NO;
+    BOOL local = NO;
+    for (struct ifaddrs *it = interfaces; it && !local; it = it->ifa_next) {
+        if (!it->ifa_name || !it->ifa_addr || !it->ifa_netmask || it->ifa_addr->sa_family != family ||
+            !(it->ifa_flags & IFF_UP) || strncmp(it->ifa_name, "en", 2) != 0) continue;
+        // Wi-Fi and wired Ethernet are en*; exclude cellular and VPN tunnels.
+        size_t offset = family == AF_INET ? offsetof(struct sockaddr_in, sin_addr) : offsetof(struct sockaddr_in6, sin6_addr);
+        size_t length = family == AF_INET ? sizeof(struct in_addr) : sizeof(struct in6_addr);
+        // Darwin may omit trailing zero bytes from a netmask.
+        if (it->ifa_addr->sa_len < offset + length || it->ifa_netmask->sa_len <= offset) continue;
+        length = MIN(length, it->ifa_netmask->sa_len - offset);
+        const uint8_t *device = (const uint8_t *)it->ifa_addr + offset;
+        const uint8_t *mask = (const uint8_t *)it->ifa_netmask + offset;
+        local = mask[0] != 0;
+        for (size_t i = 0; local && i < length; i++) {
+            local = ((peer[i] ^ device[i]) & mask[i]) == 0;
+        }
+    }
+    freeifaddrs(interfaces);
+    return local;
+}
+
+- (BOOL)selectDuoQualityForHost:(TemporaryHost *)host {
+    if (@available(iOS 17.0, *)) {
+        // A cached address while offline is not a route. Never change an active stream
+        // or overwrite a settings menu the user is still editing.
+        if (!PublicUtils.isFoldableRAMCached || _background || _settingsViewExpanded ||
+            self.revealViewController.isStreaming || host.state != StateOnline ||
+            host.pairState != PairStatePaired) return NO;
+        NSString *endpoint = host.activeAddress;
+        if (!endpoint.length) return NO;
+        BOOL remote = !host.usesUSBStreamTunnel &&
+            ([[EasyTierNetworkManager shared] isEasyTierAddress:endpoint] || !VLDuoDirectLANAddress(endpoint));
+        return [SingleHostHomeViewController selectRemoteQuality:remote
+                                             settingsController:[self singleHostHomeSettingsController]];
+    }
+    return NO;
+}
+
 // Shows the single-PC home in place of the host list, or puts the host list back.
 - (void)updateSingleHostHome {
     if (@available(iOS 17.0, *)) {
@@ -3074,15 +3153,20 @@ static NSMutableSet* hostList;
                       status:online ? 2 : (host.state == StateOffline ? 1 : 0)
                       paired:host.pairState != PairStateUnpaired
               sessionRunning:running];
+        // Discovery can publish a new route while the bitrate slider is being dragged.
+        BOOL canRefresh = home.viewIfLoaded.window != nil && !home.isAdjustingBitrate;
+        BOOL qualityChanged = canRefresh && [self selectDuoQualityForHost:host];
+        if (!_singleHostHomeActive || qualityChanged) [home reloadQuickSettings];
         if (!_singleHostHomeActive) {
             _singleHostHomeActive = YES;
-            [home reloadQuickSettings];
             [self applySingleHostHomeNavigation];
         }
+        if (canRefresh) [self checkPendingHomeWake];
     }
 }
 
 - (void)hideSingleHostHome {
+    [self singleHostHomeCancelWake];
     if (_singleHostHome != nil && _singleHostHome.view.superview != nil) {
         [_singleHostHome willMoveToParentViewController:nil];
         [_singleHostHome.view removeFromSuperview];
@@ -3124,8 +3208,13 @@ static NSMutableSet* hostList;
 }
 
 - (void)singleHostHomeConnect {
+    [self connectHomeApp:nil];
+}
+
+- (void)connectHomeApp:(TemporaryApp *)requestedApp {
     TemporaryHost *host = _singleHomeHost;
     if (host == nil || self.revealViewController.isStreaming || host.state != StateOnline) return;
+    if (requestedApp && (host.pairState != PairStatePaired || ![host.appList containsObject:requestedApp])) return;
     if (host.pairState == PairStateUnpaired || host.appList.count == 0) {
         // Not paired yet, or no app list stored: the usual card flow pairs and loads the apps.
         [self pairButtonTappedForHost:host];
@@ -3133,7 +3222,7 @@ static NSMutableSet* hostList;
     }
     _selectedHost = host;
     [self updateAppsForHost:host];
-    TemporaryApp *app = [self findRunningApp:host] ?: self.sortedAppList.firstObject;
+    TemporaryApp *app = requestedApp ?: [self findRunningApp:host] ?: self.sortedAppList.firstObject;
     if (app == nil) {
         [self pairButtonTappedForHost:host];
         return;
@@ -3145,16 +3234,76 @@ static NSMutableSet* hostList;
 
 - (BOOL)singleHostHomeWake {
     TemporaryHost *host = _singleHomeHost;
-    if (host == nil) return NO;
-    BOOL hasValidMac = host.mac != nil && ![host.mac isEqualToString:@"00:00:00:00:00:00"];
-    if (!hasValidMac) {
+    if (_wakeDeadline || !host.uuid.length || host.state != StateOffline || self.revealViewController.isStreaming) return NO;
+    if (![self wakeDeeplinkHost:host]) {
         [self wakeupButtonTappedForHost:host]; // explains that the PC's MAC address is unknown
         return NO;
     }
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        [WakeOnLanManager wakeHost:host];
-    });
+    _wakingHostUUID = [host.uuid copy];
+    __weak typeof(self) weakSelf = self;
+    // A PC that was fully off can need well over a minute to boot.
+    _wakeDeadline = [NSTimer scheduledTimerWithTimeInterval:120 repeats:NO block:^(NSTimer *timer) {
+        [weakSelf singleHostHomeCancelWake];
+    }];
     return YES;
+}
+
+- (void)singleHostHomeCancelWake {
+    if (!_wakeDeadline) return;
+    [_wakeDeadline invalidate];
+    _wakeDeadline = nil;
+    _wakingHostUUID = nil;
+    _checkingWake = NO;
+    if (@available(iOS 17.0, *)) [(SingleHostHomeViewController *)_singleHostHome finishWaking];
+}
+
+- (void)homeDidEnterBackground:(NSNotification *)notification {
+    [self singleHostHomeCancelWake];
+}
+
+- (BOOL)validatePendingHomeWake {
+    UIApplicationState state = UIApplication.sharedApplication.applicationState;
+    if (!_wakeDeadline || state == UIApplicationStateInactive) return NO;
+    if (@available(iOS 17.0, *)) {
+        if ([(SingleHostHomeViewController *)_singleHostHome isAdjustingBitrate]) return NO;
+    }
+    BOOL allowed = _wakeDeadline.fireDate.timeIntervalSinceNow > 0 &&
+        [_wakingHostUUID isEqualToString:_singleHomeHost.uuid] &&
+        _singleHostHomeActive && _singleHostHome.viewIfLoaded.window &&
+        !_background && !_settingsViewExpanded && !self.presentedViewController &&
+        !self.revealViewController.isStreaming && state == UIApplicationStateActive;
+    if (!allowed) [self singleHostHomeCancelWake];
+    return allowed;
+}
+
+// Discovery already refreshes the home. Send WOL once, then wait for an authenticated
+// serverinfo response from that same PC before using the existing desktop connection flow.
+- (void)checkPendingHomeWake {
+    if (!_wakeDeadline || ![self validatePendingHomeWake]) return;
+    NSTimer *attempt = _wakeDeadline;
+    TemporaryHost *host = _singleHomeHost;
+    if (_checkingWake || host.state != StateOnline || !host.activeAddress.length) return;
+    _checkingWake = YES;
+    NSString *address = [host.activeAddress copy];
+    [self queryDeeplinkHost:host completion:^(BOOL valid, BOOL busy, NSString *runningID) {
+        // A cancellation and a second wake can both occur while HTTPS is in flight.
+        if (self->_wakeDeadline != attempt) return;
+        self->_checkingWake = NO;
+        if (![self validatePendingHomeWake]) return;
+        if (!valid || self->_singleHomeHost != host || host.state != StateOnline ||
+            ![host.activeAddress isEqualToString:address] || host.pairState != PairStatePaired) return;
+
+        // Don't guess an app or replace a different running session on an unattended launch.
+        TemporaryApp *desktop = nil;
+        for (TemporaryApp *app in host.appList) {
+            if (app.hidden) continue;
+            if (desktop) { desktop = nil; break; }
+            desktop = app;
+        }
+        [self singleHostHomeCancelWake];
+        if (!desktop.id.length || (busy && ![desktop.id isEqualToString:runningID])) return;
+        [self connectHomeApp:desktop];
+    }];
 }
 
 - (void)singleHostHomeEndSession {
@@ -3168,6 +3317,7 @@ static NSMutableSet* hostList;
 }
 
 - (void)singleHostHomeOpenHostSettings {
+    [self singleHostHomeCancelWake];
     TemporaryHost *host = _singleHomeHost;
     if (host == nil || self.presentedViewController) return;
     if (@available(iOS 14.0, *)) {

@@ -22,6 +22,9 @@ typedef struct {
 
 @interface VideoDecoderRenderer : NSObject
 
+// The last size seen in the incoming bitstream, including same-aspect mode changes.
+@property (atomic, readonly) CMVideoDimensions receivedVideoDimensions;
+
 // Atomic snapshot for the stats overlay; independent of the negotiated codec.
 @property (atomic, readonly) VideoDecoderOutputFormat decoderOutputFormat;
 @property (atomic, readonly) PlotMetrics decodeMetrics;

@@ -304,6 +304,7 @@ final class FSClipboardFolderWriter {
 #if canImport(UIKit) && !os(tvOS)
 import UIKit
 import UniformTypeIdentifiers
+import PhotosUI
 import ImageIO
 
 @objc final class FoundationClipboardSession: NSObject {
@@ -329,6 +330,7 @@ import ImageIO
     private var pendingPulls = Set<String>()
     private var receiveJob: FSClipboardReceiveJob?
     private var sendJob: FSClipboardSendJob?
+    private var directUpload: FSPhoneUpload?
     private var fileTransferUI: FSClipboardFileTransferUI?
     private var receiving: Bool { receiveJob != nil }
     private var preparing = false
@@ -339,7 +341,8 @@ import ImageIO
     var fileReceiveEnabled: Bool { available && policy.filesEnabled }
     var textImageSyncEnabled: Bool { available && policy.textImagesEnabled }
     var canSendFiles: Bool { available && policy.fileSendingEnabled }
-    var canChooseFiles: Bool { canSendFiles && !preparing }
+    var canChooseFiles: Bool { canSendFiles && !preparing && directUpload == nil }
+    fileprivate var isPhoneUpload: Bool { directUpload != nil }
 
     struct LocalOffer {
         let manifest: FSFileOffer
@@ -388,6 +391,7 @@ import ImageIO
 
     private func finish() {
         guard !ended else { return }
+        directUpload?.cancel(); directUpload = nil
         ended = true; active = false; revision &+= 1
         filePreparation?.cancel(); filePreparation = nil
         clipboardMonitor?.stop(); clipboardMonitor = nil
@@ -444,6 +448,7 @@ import ImageIO
 
     func cancelFileTransfers() {
         guard available else { return }
+        directUpload?.cancel(); directUpload = nil
         transferEpoch = UUID()
         sendJob = nil
         fileTransferUI?.cancelTransferUI()
@@ -503,8 +508,10 @@ import ImageIO
     }
 
     private func send(kind: UInt8, payload: Data, mime: String, revision rev: UInt64? = nil,
+                      manualText: Bool = false,
                       completion: ((Bool) -> Void)? = nil) {
-        guard kind == 4 ? canSendFiles : textImageSyncEnabled else { completion?(false); return }
+        let explicitText = kind == 1 && manualText && directUpload != nil && available
+        guard kind == 4 ? canSendFiles : (explicitText || textImageSyncEnabled) else { completion?(false); return }
         let sendEpoch = transferEpoch
         if payload.count < 60_000 {
             do { try sendFrame(kind: kind, data: payload); completion?(true) }
@@ -514,7 +521,7 @@ import ImageIO
         guard payload.count <= FSClipboardWire.maxBlob else {
             fail(FSClipboardError.invalid("Clipboard content exceeds 64 MiB")); completion?(false); return
         }
-        http.transfer(path: "/api/v1/clipboard/blob", body: payload, headers: ["X-Clipboard-Mime": mime], limit: 16_384, category: kind == 4 ? .files : .clipboard) { [weak self] result in
+        http.transfer(path: "/api/v1/clipboard/blob", body: payload, headers: ["X-Clipboard-Mime": mime], limit: 16_384, category: kind == 4 ? .files : (explicitText ? .phoneUpload : .clipboard)) { [weak self] result in
             guard let self else { if case .success(let url) = result { try? FileManager.default.removeItem(at: url) }; return }
             do {
                 let url = try result.get()
@@ -530,9 +537,9 @@ import ImageIO
         }
     }
 
-    private func sendFrame(kind: UInt8, data: Data) throws {
+    private func sendFrame(kind: UInt8, data: Data, token: UInt32 = 0) throws {
         try ensureActive()
-        let frame = try FSClipboardWire.encode(kind: kind, payload: data)
+        let frame = try FSClipboardWire.encode(kind: kind, payload: data, token: token)
         let result = frame.withUnsafeBytes { LiSendClipboardData($0.bindMemory(to: UInt8.self).baseAddress, Int32(frame.count)) }
         guard result == 0 else { throw FSClipboardError.invalid("Unable to send clipboard message (\(result))") }
     }
@@ -543,6 +550,10 @@ import ImageIO
             guard self.active, !self.ended else { return }
             do {
                 let message = try FSClipboardWire.decode(frame)
+                if message.kind == FSClipboardWire.uploadKind {
+                    self.directUpload?.receive(message.payload)
+                    return
+                }
                 let reference = message.kind == 3 ? try self.decodeReference(message.payload) : nil
                 guard self.policy.acceptsIncoming(kind: message.kind, referenceMIME: reference?.mime) else { return }
                 if message.kind == 5 { self.servePull(try FSFilePull.parse(message.payload)); return }
@@ -636,10 +647,10 @@ import ImageIO
     }
 
     @discardableResult
-    func chooseFiles(from presenter: UIViewController, delegate: UIDocumentPickerDelegate, folders: Bool) -> UIDocumentPickerViewController? {
+    func chooseFiles(from presenter: UIViewController, delegate: UIDocumentPickerDelegate, folders: Bool, direct: Bool) -> UIDocumentPickerViewController? {
         guard canSendFiles, !preparing, presenter.presentedViewController == nil else { return nil }
         // Folder selection requires folder-only mode; in file mode folders remain navigable.
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: folders ? [.folder] : [.item], asCopy: false)
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes: folders ? [.folder] : [direct ? .data : .item], asCopy: false)
         picker.allowsMultipleSelection = true
         picker.delegate = delegate; picker.modalPresentationStyle = .formSheet
         // Clear the HUD and pending button highlights before the system picker takes focus.
@@ -743,7 +754,7 @@ import ImageIO
     }
 
     private func servePull(_ pull: FSFilePull) {
-        guard canSendFiles else { return }
+        guard canSendFiles, directUpload == nil else { return }
         guard pendingPulls.count < 32, pendingPulls.insert(pull.ticket).inserted else { return }
         let pullEpoch = transferEpoch
         let offer = offers.first { $0.manifest.id == pull.id && $0.manifest.expires > Date() }
@@ -764,7 +775,7 @@ import ImageIO
             } catch { failure = (error as? FSClipboardError).map { _ in error.localizedDescription } ?? "gone" }
             let chunk = data, problem = failure
             DispatchQueue.main.async { [self] in
-                guard self.active, self.transferEpoch == pullEpoch else { return }
+                guard self.active, self.transferEpoch == pullEpoch, self.directUpload == nil else { return }
                 if let offer, self.sendingOfferID != pull.id || self.sendJob == nil {
                     self.sendingOfferID = pull.id; self.uploadedProgress = FSFileProgress()
                     self.sendJob = FSClipboardSendJob(id: pull.id, total: offer.manifest.total, phase: "Sending files".localized)
@@ -809,6 +820,49 @@ import ImageIO
         if fileTransferUI == nil { fileTransferUI = FSClipboardFileTransferUI(session: self) }
         fileTransferUI?.attach(to: presenter)
         if fileReceiveEnabled, let receivedOffer, receivedOffer.expires > Date() { fileTransferUI?.offer(receivedOffer) }
+    }
+
+    fileprivate var canStartPhoneUpload: Bool {
+        canChooseFiles && !receiving && directUpload == nil && sendJob == nil
+    }
+
+    fileprivate func uploadFromPhone(_ sources: [FSPhoneUpload.Source]) {
+        guard canStartPhoneUpload else { return }
+        let job = FSClipboardSendJob(id: FSClipboardWire.identifier(), total: 0, phase: "Preparing files…".localized)
+        let upload = FSPhoneUpload(sources: sources, http: http, work: io, root: root)
+        sendJob = job
+        directUpload = upload
+        upload.sendControl = { [weak self] data in
+            guard let self else { throw FSClipboardError.invalid("Clipboard session unavailable") }
+            try self.sendFrame(kind: FSClipboardWire.uploadKind, data: data, token: FSClipboardWire.uploadToken)
+        }
+        upload.sendText = { [weak self] text, done in
+            guard let self, self.available, FoundationClipboardUI.negotiatedCapabilities().text else {
+                done(false); return
+            }
+            // A one-time paste does not opt the user in to automatic clipboard sync.
+            self.clipboardMonitor?.recordCurrentChange()
+            self.revision &+= 1
+            self.send(kind: 1, payload: Data(text.utf8), mime: "text/plain", revision: self.revision,
+                      manualText: true, completion: done)
+        }
+        upload.update = { [weak job] total, completed, phase in
+            guard let job else { return }
+            if job.meter.total != total {
+                job.meter = FSClipboardDownloadMeter(total: total, now: ProcessInfo.processInfo.systemUptime)
+            }
+            job.meter.record(completed)
+            job.phase = phase
+        }
+        upload.finished = { [weak self, weak upload] error, hasFiles in
+            guard let self, let upload, self.directUpload === upload else { return }
+            self.directUpload = nil
+            self.sendJob = nil
+            self.fileTransferUI?.sendingFinished(error: error, notice: hasFiles
+                ? "Saved to Downloads → VoidLink".localized : "Sent to the PC clipboard".localized)
+        }
+        fileTransferUI?.sendingStarted()
+        upload.start()
     }
 
     func requestSendFiles() {
@@ -1053,19 +1107,29 @@ private final class FSClipboardFloatingCard: UIVisualEffectView {
         dismissButton.setTitle("Cancel".localized, for: .normal)
     }
     func setCountdown(_ seconds: Int) { countdownLabel.text = LocalizationHelper.localizedString(forKey: "Closes in %d s", seconds) }
-    func showProgress(_ snapshot: FSClipboardTransferSnapshot, sending: Bool) {
+    func showProgress(_ snapshot: FSClipboardTransferSnapshot, sending: Bool, direct: Bool) {
         metricsRow?.isHidden = false
         summaryLabel.numberOfLines = compact && !sending ? 1 : 2
         titleLabel.text = (sending ? "Sending files to host" : "Receiving host files").localized
         summaryLabel.text = snapshot.phase
         detailLabel.text = snapshot.detail; detailLabel.isHidden = false
         countdownLabel.isHidden = true; acceptButton.isHidden = false
-        acceptButton.isEnabled = !sending
+        acceptButton.isEnabled = !sending || direct
         acceptButton.setTitle("Cancel".localized, for: .normal)
         speedLabel.text = snapshot.speed; speedLabel.isHidden = false
         progressView.isHidden = false; progressView.setProgress(snapshot.progress, animated: true)
         dismissButton.setTitle("Dismiss".localized, for: .normal)
     }
+    func showNotice(_ message: String) {
+        metricsRow?.isHidden = true
+        titleLabel.text = "Send to PC".localized
+        summaryLabel.numberOfLines = 2
+        summaryLabel.text = message
+        countdownLabel.isHidden = true; speedLabel.isHidden = true; progressView.isHidden = true
+        detailLabel.isHidden = true; acceptButton.isHidden = true
+        dismissButton.setTitle("Dismiss".localized, for: .normal)
+    }
+
     func showError(_ error: Error, sending: Bool = false) {
         metricsRow?.isHidden = true
         summaryLabel.numberOfLines = 2
@@ -1081,7 +1145,7 @@ private final class FSClipboardFloatingCard: UIVisualEffectView {
 
 /// Sending and receiving share picker delegation, floating cards and progress UI.
 /// All file-transfer UI belongs to this session helper. StreamFrameViewController only attaches it after the connection starts.
-private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegate {
+private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegate, PHPickerViewControllerDelegate {
     private weak var session: FoundationClipboardSession?
     private weak var presenter: UIViewController?
     private var card: FSClipboardFloatingCard?
@@ -1091,6 +1155,8 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
     private var promptedOffer: FSFileOffer?
     private var pickerOffer: FSFileOffer?
     private var picker: UIDocumentPickerViewController?
+    private weak var photoPicker: PHPickerViewController?
+    private var directSelection = false
     private weak var sendModeSheet: UIAlertController?
     private weak var pickerPresenter: UIViewController?
     private var seenOffers: [String] = []
@@ -1124,7 +1190,7 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
     }
 
     private func showPendingOffer() {
-        guard !ended, !downloading, !sending, picker == nil, sendModeSheet == nil, let presenter,
+        guard !ended, !downloading, !sending, picker == nil, photoPicker == nil, sendModeSheet == nil, let presenter,
               let offer = pendingOffer, offer.expires > Date(), session?.fileReceiveEnabled == true else { return }
         removeCard()
         pendingOffer = nil; promptedOffer = offer
@@ -1152,8 +1218,8 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
         removeCard()
     }
 
-    func chooseFilesToSend() {
-        guard !ended, picker == nil, sendModeSheet == nil, let presenter,
+    func chooseFilesToSend(explorer: Bool = false) {
+        guard !ended, picker == nil, photoPicker == nil, sendModeSheet == nil, let presenter,
               presenter.presentedViewController == nil else { return }
         if downloading || sending {
             if downloading { progressDismissed = false } else { sendingDismissed = false }
@@ -1162,15 +1228,30 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
         }
         guard session?.canChooseFiles == true else { return }
         dismissPrompt()
-        let sheet = UIAlertController(title: "Send Files".localized, message: nil, preferredStyle: .actionSheet)
-        for (title, folders) in [("Choose Files", false), ("Choose Folders", true)] {
+        let sheet = UIAlertController(
+            title: explorer ? "Paste in File Explorer".localized : "Send to PC".localized,
+            message: explorer ? nil : "Files are saved in Downloads → VoidLink. Links and text go to the PC clipboard.".localized,
+            preferredStyle: .actionSheet)
+        func add(_ title: String, _ action: @escaping (FSClipboardFileTransferUI) -> Void) {
             sheet.addAction(UIAlertAction(title: title.localized, style: .default) { [weak self, weak sheet] _ in
-                guard let self else { return }
                 AlertControllerUtil.afterActionDismissal(of: sheet) { [weak self] in
-                    self?.sendModeSheet = nil
-                    self?.openSendPicker(folders: folders)
+                    guard let self, !self.ended else { return }
+                    self.sendModeSheet = nil
+                    action(self)
                 }
             })
+        }
+        if explorer {
+            add("Choose Files") { $0.openSendPicker(folders: false) }
+            add("Choose Folders") { $0.openSendPicker(folders: true) }
+        } else {
+            add("Paste from iPhone") { ui in
+                // Access only after the explicit action, never when presenting the menu.
+                ui.session?.uploadFromPhone(UIPasteboard.general.itemProviders.map { .provider($0, photo: false) })
+            }
+            add("Choose Photos") { $0.openPhotoPicker() }
+            add("Choose Files") { $0.openSendPicker(folders: false, direct: true) }
+            add("Paste in File Explorer") { $0.chooseFilesToSend(explorer: true) }
         }
         sheet.addAction(UIAlertAction(title: "Cancel".localized, style: .cancel) { [weak self, weak sheet] _ in
             AlertControllerUtil.afterActionDismissal(of: sheet) { [weak self] in
@@ -1187,10 +1268,36 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
         presenter.present(sheet, animated: true)
     }
 
-    private func openSendPicker(folders: Bool) {
+    private func openPhotoPicker() {
+        guard !ended, !downloading, !sending, picker == nil, photoPicker == nil,
+              let presenter, presenter.presentedViewController == nil, session?.canStartPhoneUpload == true else { return }
+        var configuration = PHPickerConfiguration()
+        configuration.filter = .images
+        configuration.selectionLimit = 0
+        configuration.preferredAssetRepresentationMode = .current
+        let photos = PHPickerViewController(configuration: configuration)
+        photos.delegate = self
+        photos.modalPresentationStyle = .formSheet
+        photoPicker = photos
+        GamepadNavigationIllustrationHud.finishHudDetach()
+        presenter.present(photos, animated: true)
+    }
+
+    func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+        guard picker === photoPicker else { return }
+        picker.dismiss(animated: true) { [weak self] in
+            guard let self, !self.ended else { return }
+            self.photoPicker = nil
+            guard !results.isEmpty else { self.showPendingOffer(); return }
+            self.session?.uploadFromPhone(results.map { .provider($0.itemProvider, photo: true) })
+        }
+    }
+
+    private func openSendPicker(folders: Bool, direct: Bool = false) {
         guard !ended, !downloading, !sending, picker == nil, let presenter,
               presenter.presentedViewController == nil, session?.canChooseFiles == true else { return }
-        guard let picker = session?.chooseFiles(from: presenter, delegate: self, folders: folders) else { return }
+        guard let picker = session?.chooseFiles(from: presenter, delegate: self, folders: folders, direct: direct) else { return }
+        directSelection = direct
         pickingFilesToSend = true; self.picker = picker; pickerPresenter = presenter
     }
 
@@ -1215,7 +1322,9 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
         if pickingFilesToSend {
             pickingFilesToSend = false; picker = nil; pickerPresenter = nil
             guard !ended else { return }
-            session?.offerFiles(urls)
+            if directSelection { session?.uploadFromPhone(urls.map { .document($0) }) }
+            else { session?.offerFiles(urls) }
+            directSelection = false
             return
         }
         guard let offer = pickerOffer else { return }
@@ -1266,7 +1375,7 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
         }
         guard let snapshot else { return }
         let view = mountCard(in: presenter.view)
-        view.showProgress(snapshot, sending: !downloading)
+        view.showProgress(snapshot, sending: !downloading, direct: session?.isPhoneUpload == true)
         view.onAccept = nil
         view.onCancel = { [weak self] in self?.session?.cancelFileTransfers() }
         view.onDismiss = { [weak self] in
@@ -1286,12 +1395,20 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
         else { resumeTransferUI() }
     }
 
-    func sendingFinished(error: Error?) {
+    func sendingFinished(error: Error?, notice: String? = nil) {
         let wasDismissed = sendingDismissed
         sending = false
         guard !ended, !downloading else { return }
         removeCard()
         if let error, !wasDismissed { showTransferError(error, sending: true) }
+        else if let notice, !wasDismissed, let presenter {
+            let view = mountCard(in: presenter.view)
+            view.showNotice(notice)
+            view.onDismiss = { [weak self] in self?.removeCard(); self?.resumeTransferUI() }
+            let work = DispatchWorkItem { [weak self] in self?.removeCard(); self?.resumeTransferUI() }
+            noticeDismissal = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: work)
+        }
         else { resumeTransferUI() }
     }
 
@@ -1315,6 +1432,8 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
     }
 
     func cancelTransferUI() {
+        photoPicker?.delegate = nil; photoPicker?.dismiss(animated: false); photoPicker = nil
+        directSelection = false
         // Closing progress here deliberately suppresses a cancellation error card.
         progressDismissed = true; sendingDismissed = true; sending = false
         pickingFilesToSend = false
@@ -1327,6 +1446,7 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
 
     func finishSession() {
         ended = true
+        photoPicker?.delegate = nil; photoPicker?.dismiss(animated: false); photoPicker = nil
         removeCard()
         sendModeSheet?.dismiss(animated: false); sendModeSheet = nil
         if let picker { picker.delegate = nil; picker.dismiss(animated: false) }
@@ -1402,6 +1522,25 @@ private final class FSClipboardFileTransferUI: NSObject, UIDocumentPickerDelegat
     @objc static func sendFiles() {
         guard let session = supportedSession() else { return }
         session.requestSendFiles()
+    }
+
+    static func pasteFromPhone(_ providers: [NSItemProvider]) {
+        guard let session = supportedSession() else { return }
+        guard session.canStartPhoneUpload else { session.requestSendFiles(); return }
+        session.uploadFromPhone(providers.map { .provider($0, photo: false) })
+    }
+
+    @objc static func canPasteAttachment() -> Bool {
+        guard FoundationClipboardSession.current?.canStartPhoneUpload == true else { return false }
+        let board = UIPasteboard.general
+        return board.hasImages || board.hasURLs ||
+            board.contains(pasteboardTypes: [UTType.pdf.identifier, UTType.fileURL.identifier])
+    }
+
+    @objc static func pasteAttachmentIfPresent() -> Bool {
+        guard canPasteAttachment() else { return false }
+        pasteFromPhone(UIPasteboard.general.itemProviders)
+        return true
     }
 
     @objc static func toggleFileSyncForSession() {

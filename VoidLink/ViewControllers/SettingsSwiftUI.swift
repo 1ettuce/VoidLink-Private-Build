@@ -1110,7 +1110,6 @@ private enum SettingsGyroSource: Int {
 /// the catalog and keeps the iOS picker independent of its visual order.
 private enum SettingsSoftKeyboardGesture: Int {
     case threeFingerTap = 3
-    case fourFingerTap = 4
     case fiveFingerTap = 5
     case disabled = 20
 }
@@ -3283,7 +3282,6 @@ final class SettingsSession: NSObject, ObservableObject {
     private var softKeyboardGestureOptions: [SettingsPickerOption<Int>] {
         [
             .init(value: SettingsSoftKeyboardGesture.threeFingerTap.rawValue, title: "3 Finger Tap".localized),
-            .init(value: SettingsSoftKeyboardGesture.fourFingerTap.rawValue, title: "4 Finger Tap".localized),
             .init(value: SettingsSoftKeyboardGesture.fiveFingerTap.rawValue, title: "5 Finger Tap".localized),
             .init(value: SettingsSoftKeyboardGesture.disabled.rawValue, title: "Disabled".localized)
         ]
@@ -8248,6 +8246,27 @@ extension SettingsViewController {
 #if !os(tvOS)
 // MARK: - Single-PC home screen
 
+// The regular settings database is the active profile. Both settings screens (and
+// in-stream edits) already save there. Snapshot just these three values when leaving
+// a network, so changes survive a cold start without a second set of save handlers.
+private struct DuoNetworkQuality {
+    let tier: Int
+    let fps: Int
+    let kbps: Int
+
+    static let activeKey = "duoQuality.remoteActive.v1"
+    static func key(remote: Bool) -> String { remote ? "duoQuality.away.v1" : "duoQuality.home.v1" }
+
+    var values: [String: Int] { ["tier": tier, "fps": fps, "kbps": kbps] }
+
+    static func saved(_ values: [String: Int]?, fallback: Self) -> Self {
+        guard let values, let tier = values["tier"], (0...1).contains(tier),
+              let fps = values["fps"], [30, 60, 120].contains(fps),
+              let kbps = values["kbps"], (500...800_000).contains(kbps) else { return fallback }
+        return Self(tier: tier, fps: fps, kbps: kbps)
+    }
+}
+
 // Quick settings shown on the single-PC home screen. They change the same values as the
 // settings menu, through its session when the menu is loaded, so neither side overwrites the other.
 extension SettingsSession {
@@ -8270,6 +8289,7 @@ extension SettingsSession {
     func singleHostHomeConnect()
     /// Sends Wake-on-LAN. Returns false when it could not be sent (the delegate explains why).
     func singleHostHomeWake() -> Bool
+    func singleHostHomeCancelWake()
     func singleHostHomeEndSession()
     func singleHostHomeSettingsController() -> SettingsViewController?
     /// Opens VoidLink's settings screen for this PC (display, clipboard, EasyTier, addresses).
@@ -8289,6 +8309,7 @@ final class SingleHostHomeModel: ObservableObject {
     @Published var resolutionTier = 0
     @Published var frameRate = 60
     @Published var bitrateIndex: Double = 0
+    var isAdjustingBitrate = false
     var panBlockedFrames: [CGRect] = []
 
     var frameRateOptions: [Int] {
@@ -8453,9 +8474,10 @@ struct SingleHostHomeView: View {
     // MARK: Buttons
 
     private var primaryTitle: String {
+        if model.waking { return "Waking…".localized + " · " + "Cancel".localized }
         switch model.status {
         case .checking: return "Checking…".localized
-        case .offline: return model.waking ? "Waking…".localized : "Wake PC".localized
+        case .offline: return "Wake PC".localized
         case .online:
             if !model.paired { return "Pair PC".localized }
             return model.sessionRunning ? "Resume Stream".localized : "Connect to PC Desktop".localized
@@ -8471,14 +8493,14 @@ struct SingleHostHomeView: View {
     }
 
     private var primaryDisabled: Bool {
-        model.status == .checking || (model.status == .offline && model.waking)
+        model.status == .checking && !model.waking
     }
 
     private var actionButtons: some View {
         VStack(spacing: 10) {
             Button(action: onPrimary) {
                 HStack(spacing: 8) {
-                    if model.status == .offline && model.waking {
+                    if model.waking {
                         ProgressView()
                     } else {
                         Image(systemName: primarySymbol)
@@ -8502,7 +8524,7 @@ struct SingleHostHomeView: View {
             .modifier(HomeGlassButtonStyle())
             .controlSize(.large)
             .buttonBorderShape(.capsule)
-            .disabled(!model.sessionRunning)
+            .disabled(!model.sessionRunning || model.waking)
         }
     }
 
@@ -8548,11 +8570,13 @@ struct SingleHostHomeView: View {
                            in: 0...Double(max(1, SettingsSession.homeBitrateSteps.count - 1)),
                            step: 1,
                            onEditingChanged: { editing in
+                        model.isAdjustingBitrate = editing
                         guard !editing else { return }
                         let steps = SettingsSession.homeBitrateSteps
                         let index = min(steps.count - 1, max(0, Int(model.bitrateIndex.rounded())))
                         onQuickSettings(nil, nil, steps[index])
                     })
+                    .onDisappear { model.isAdjustingBitrate = false }
                 }
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
@@ -8642,7 +8666,44 @@ final class SingleHostHomeViewController: UIViewController {
     @objc weak var delegate: SingleHostHomeDelegate?
 
     private let model = SingleHostHomeModel()
-    private var wakeReset: DispatchWorkItem?
+    @objc var isAdjustingBitrate: Bool { model.isAdjustingBitrate }
+
+    /// Called on the home screen and again before creating a stream, never mid-stream.
+    /// On upgrade, the user's existing settings are the home profile, even if away first.
+    @objc(selectRemoteQuality:settingsController:)
+    static func selectRemoteQuality(_ remote: Bool, settingsController: SettingsViewController?) -> Bool {
+        let defaults = UserDefaults.standard
+        let wasRemote = defaults.bool(forKey: DuoNetworkQuality.activeKey)
+        guard wasRemote != remote else { return false }
+        let manager = DataManager()
+        guard let settings = manager.retrieveSettings() else { return false }
+        let current = TemporarySettings(from: settings)
+        let previous = DuoNetworkQuality(
+            tier: min(1, max(0, defaults.integer(forKey: DuoResolutionTierDefaultsKey))),
+            fps: current.framerate.intValue, kbps: current.bitrate.intValue
+        )
+        let saved = defaults.dictionary(forKey: DuoNetworkQuality.key(remote: remote)) as? [String: Int]
+        let fallback = remote ? DuoNetworkQuality(tier: 1, fps: 60, kbps: 15_000) : previous
+        let next = DuoNetworkQuality.saved(saved, fallback: fallback)
+        let maximum = PublicUtils.currentScreen.maximumFramesPerSecond > 62 ? 120 : 60
+        let interpolating = current.framePacingMode.intValue == FramePacingMode.interpolation.rawValue
+        let fps = interpolating ? min(next.fps, maximum / 2) : next.fps
+        defaults.set(previous.values, forKey: DuoNetworkQuality.key(remote: wasRemote))
+        defaults.set(next.tier, forKey: DuoResolutionTierDefaultsKey)
+        settings.framerate = NSNumber(value: fps)
+        settings.bitrate = NSNumber(value: next.kbps)
+        manager.saveData()
+        defaults.set(remote, forKey: DuoNetworkQuality.activeKey)
+
+        // A previously opened settings menu has its own live models. Update them without
+        // running the FPS picker's automatic bitrate calculation or saving unrelated options.
+        if let store = settingsController?.swiftUISettingsStore {
+            store.itemRegistry.duoResolution.value = next.tier
+            store.itemRegistry.frameRate.value = fps
+            store.setBitrateSliderPosition(Double(settingsBitrateIndex(for: Double(next.kbps))))
+        }
+        return true
+    }
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -8692,7 +8753,6 @@ final class SingleHostHomeViewController: UIViewController {
         if model.status != newStatus { model.status = newStatus }
         if model.paired != paired { model.paired = paired }
         if model.sessionRunning != sessionRunning { model.sessionRunning = sessionRunning }
-        if newStatus == .online && model.waking { setWaking(false) }
     }
 
     @objc func reloadQuickSettings() {
@@ -8720,24 +8780,22 @@ final class SingleHostHomeViewController: UIViewController {
     }
 
     private func primaryTapped() {
+        if model.waking {
+            delegate?.singleHostHomeCancelWake()
+            return
+        }
         switch model.status {
         case .checking:
             break
         case .offline:
-            if delegate?.singleHostHomeWake() == true { setWaking(true) }
+            model.waking = delegate?.singleHostHomeWake() == true
         case .online:
             delegate?.singleHostHomeConnect()
         }
     }
 
-    private func setWaking(_ waking: Bool) {
-        wakeReset?.cancel()
-        wakeReset = nil
-        model.waking = waking
-        guard waking else { return }
-        let reset = DispatchWorkItem { [weak self] in self?.model.waking = false }
-        wakeReset = reset
-        DispatchQueue.main.asyncAfter(deadline: .now() + 60, execute: reset)
+    @objc func finishWaking() {
+        model.waking = false
     }
 
     private func applyQuickSettings(tier: Int?, frameRate: Int?, bitrateKbps: Double?) {

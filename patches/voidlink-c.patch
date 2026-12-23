@@ -1,3 +1,20 @@
+diff --git a/src/Clipboard.h b/src/Clipboard.h
+--- a/src/Clipboard.h
++++ b/src/Clipboard.h
+@@ -5,8 +5,12 @@
+ #include "Limelight.h"
+ static inline bool LiIsValidClipboardFrame(const unsigned char* data, int length) {
+     if (!data || length < 10 || length > LI_MAX_CLIPBOARD_FRAME_SIZE ||
+-        data[0] != 1 || data[1] < 1 || data[1] > 5) return false;
++        data[0] != 1 || data[1] < 1 || data[1] > 6) return false;
++    // VoidLink upload metadata and acknowledgements only. File bytes use pinned HTTPS.
++    if (data[1] == 6 && (length <= 10 || length > 4106 ||
++        data[2] != 'V' || data[3] != 'L' || data[4] != 'U' || data[5] != 'P'))
++        return false;
+     uint32_t size = (uint32_t)data[6] | ((uint32_t)data[7] << 8) |
+                     ((uint32_t)data[8] << 16) | ((uint32_t)data[9] << 24);
+     return size == (uint32_t)(length - 10);
+ }
 diff --git a/src/ControlStream.c b/src/ControlStream.c
 index ec70831..e69bdc4 100644
 --- a/src/ControlStream.c

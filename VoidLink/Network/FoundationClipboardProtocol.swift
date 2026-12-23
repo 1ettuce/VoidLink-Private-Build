@@ -10,6 +10,11 @@ enum FSClipboardError: LocalizedError {
 
 enum FSClipboardWire {
     static let maxFrame = 65_500
+    static let uploadKind: UInt8 = 6
+    static let uploadToken: UInt32 = 0x50554c56 // VLUP, little endian
+    private static func valid(kind: UInt8, token: UInt32, size: Int) -> Bool {
+        (1...5).contains(kind) || (kind == uploadKind && token == uploadToken && (1...4096).contains(size))
+    }
     static let maxBlob = 64 * 1024 * 1024
     static let fileOfferMIME = "application/vnd.sunshine.file-offer+json"
     static let maxJSONInteger: UInt64 = 9_007_199_254_740_991
@@ -19,7 +24,7 @@ enum FSClipboardWire {
     }
 
     static func encode(kind: UInt8, payload: Data, token: UInt32 = 0) throws -> Data {
-        guard (1...5).contains(kind), payload.count <= maxFrame - 10 else {
+        guard valid(kind: kind, token: token, size: payload.count), payload.count <= maxFrame - 10 else {
             throw FSClipboardError.invalid("Clipboard message is too large")
         }
         var frame = Data([1, kind])
@@ -32,12 +37,14 @@ enum FSClipboardWire {
 
     static func decode(_ frame: Data) throws -> (kind: UInt8, token: UInt32, payload: Data) {
         let bytes = [UInt8](frame.prefix(10))
-        guard frame.count >= 10, frame.count <= maxFrame, bytes[0] == 1,
-              (1...5).contains(bytes[1]) else { throw FSClipboardError.invalid("Invalid clipboard frame") }
+        guard frame.count >= 10, frame.count <= maxFrame, bytes[0] == 1 else {
+            throw FSClipboardError.invalid("Invalid clipboard frame")
+        }
         func uint32(_ offset: Int) -> UInt32 {
             (0..<4).reduce(0) { $0 | UInt32(bytes[offset + $1]) << ($1 * 8) }
         }
-        guard uint32(6) == frame.count - 10 else { throw FSClipboardError.invalid("Invalid clipboard length") }
+        guard valid(kind: bytes[1], token: uint32(2), size: frame.count - 10),
+              uint32(6) == frame.count - 10 else { throw FSClipboardError.invalid("Invalid clipboard length") }
         return (bytes[1], uint32(2), Data(frame.dropFirst(10)))
     }
 

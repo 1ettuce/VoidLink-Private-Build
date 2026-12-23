@@ -17,6 +17,7 @@ import UIKit
         }
     }
 
+    @objc(afterActionDismissalOf:then:)
     @MainActor static func afterActionDismissal(of alert: UIAlertController?, then action: @escaping () -> Void) {
         DispatchQueue.main.async { [weak alert] in
             if let alert, let transition = alert.transitionCoordinator, alert.isBeingDismissed,

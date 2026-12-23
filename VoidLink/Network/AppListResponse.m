@@ -13,6 +13,7 @@
 
 @implementation AppListResponse {
     NSMutableSet* _appList;
+    NSMutableDictionary<NSString *, NSData *> *_menuCommands;
 }
 @synthesize data, statusCode, statusMessage;
 
@@ -25,7 +26,22 @@ static const char* TAG_APP_INSTALL_PATH = "AppInstallPath";
 - (void)populateWithData:(NSData *)xml {
     self.data = xml;
     _appList = [[NSMutableSet alloc] init];
+    _menuCommands = [NSMutableDictionary dictionary];
     [self parseData];
+}
+
+// Foundation acknowledges even unknown /supercmd IDs. Check the active app's
+// published command list before dispatch, without executing host-provided code.
+- (BOOL)advertisesMenuCommand:(NSString *)commandID forAppID:(NSString *)appID {
+    if (!appID.length || !commandID.length) return NO;
+    NSData *json = _menuCommands[appID];
+    if (!json.length) return NO;
+    id entries = [NSJSONSerialization JSONObjectWithData:json options:0 error:nil];
+    if (![entries isKindOfClass:NSArray.class]) return NO;
+    for (id entry in entries) {
+        if ([entry isKindOfClass:NSDictionary.class] && [commandID isEqual:entry[@"id"]]) return YES;
+    }
+    return NO;
 }
 
 - (void) parseData {
@@ -70,6 +86,7 @@ static const char* TAG_APP_INSTALL_PATH = "AppInstallPath";
             NSString* appId = nil;
             NSString* hdrSupported = @"0";
             NSString* appInstallPath = nil;
+            NSData *menuCommands = nil;
             while (appInfoNode != NULL) {
                 if (!xmlStrcmp(appInfoNode->name, (xmlChar*)TAG_APP_TITLE)) {
                     xmlChar* nodeVal = xmlNodeListGetString(docPtr, appInfoNode->xmlChildrenNode, 1);
@@ -89,6 +106,12 @@ static const char* TAG_APP_INSTALL_PATH = "AppInstallPath";
                         hdrSupported = [[NSString alloc] initWithCString:(const char*)nodeVal encoding:NSUTF8StringEncoding];
                         xmlFree(nodeVal);
                     }
+                } else if (!xmlStrcmp(appInfoNode->name, BAD_CAST "SuperCmds")) {
+                    xmlChar *value = xmlNodeGetContent(appInfoNode);
+                    if (value) {
+                        menuCommands = [NSData dataWithBytes:value length:xmlStrlen(value)];
+                        xmlFree(value);
+                    }
                 } else if (!xmlStrcmp(appInfoNode->name, (xmlChar*)TAG_APP_INSTALL_PATH)) {
                     xmlChar* nodeVal = xmlNodeListGetString(docPtr, appInfoNode->xmlChildrenNode, 1);
                     if (nodeVal != NULL) {
@@ -100,6 +123,7 @@ static const char* TAG_APP_INSTALL_PATH = "AppInstallPath";
                 appInfoNode = appInfoNode->next;
             }
             if (appId != nil) {
+                if (menuCommands.length) _menuCommands[appId] = menuCommands;
                 TemporaryApp* app = [[TemporaryApp alloc] init];
                 app.name = appName;
                 app.id = appId;

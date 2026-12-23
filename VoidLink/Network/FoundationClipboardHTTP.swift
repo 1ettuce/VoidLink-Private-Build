@@ -10,7 +10,7 @@ enum FSClipboardDebug {
 // Reuse HttpManager's paired client identity, strict server certificate pinning,
 // address/IPv6 handling and redirect rejection. Never use the WebUI admin port.
 final class FSClipboardHTTP: HttpManager, URLSessionDataDelegate, @unchecked Sendable {
-    enum Category: Hashable { case clipboard, files }
+    enum Category: Hashable { case clipboard, files, phoneUpload }
     // Host settings override the debug fallback for this session only.
     var transferRateLimitBytesPerSecond: Int64?
     private final class UploadBody {
@@ -82,15 +82,15 @@ final class FSClipboardHTTP: HttpManager, URLSessionDataDelegate, @unchecked Sen
         config.requestCachePolicy = .reloadIgnoringLocalCacheData
         return URLSession(configuration: config, delegate: self, delegateQueue: worker)
     }()
-    private var epochs: [Category: UUID] = [.clipboard: UUID(), .files: UUID()] // main queue
+    private var epochs: [Category: UUID] = [.clipboard: UUID(), .files: UUID(), .phoneUpload: UUID()] // main queue
     private var stopped = false // accessed on main
 
-    func transfer(path: String, body: Data? = nil, headers: [String: String] = [:],
+    func transfer(path: String, queryItems: [URLQueryItem] = [], body: Data? = nil, headers: [String: String] = [:],
                   limit: Int64, exactSize: Int64? = nil, category: Category? = nil,
                   progress: @escaping (Int64, Int64) -> Void = { _, _ in },
                   completion: @escaping (Result<URL, Error>) -> Void) {
         dispatchPrecondition(condition: .onQueue(.main))
-        guard !stopped, let request = makeHTTPSRequest(path: path, queryItems: [], timeout: 60) else {
+        guard !stopped, let request = makeHTTPSRequest(path: path, queryItems: queryItems, timeout: 60) else {
             completion(.failure(FSClipboardError.invalid("File transfer session ended"))); return
         }
         var outgoing = request
@@ -128,7 +128,7 @@ final class FSClipboardHTTP: HttpManager, URLSessionDataDelegate, @unchecked Sen
 
     func cancelTransfers(category: Category? = nil) {
         dispatchPrecondition(condition: .onQueue(.main))
-        for key in [Category.clipboard, .files] where category == nil || key == category { epochs[key] = UUID() }
+        for key in [Category.clipboard, .files, .phoneUpload] where category == nil || key == category { epochs[key] = UUID() }
         // Queue cancellation before delivering callbacks: a callback may start a new request.
         worker.addOperation {
             for state in Array(self.pending.values) where category == nil || state.category == category {

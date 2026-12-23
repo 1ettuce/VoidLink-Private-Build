@@ -14,6 +14,7 @@ import UIKit
     @objc optional func bringUpSoftKeyboard()
     @objc optional func enterPip()
     @objc optional func toggleStatsOverlay()
+    @objc optional func showPCPowerMenu()
     @objc optional func disconnectAndQuitApp()
 }
 
@@ -73,15 +74,16 @@ private typealias ToolboxWidgetPickerDelegateConformance = WidgetPickerViewContr
     private var toolbarButtonConstraints: [NSLayoutConstraint] = []
     private var pendingTransitionSize: CGSize?
 
-    @objc public var specialEntries: NSMutableArray = ["widgetSwitchTool", "widgetLayoutTool", "bringUpSoftKeyboard", "enterPip", "sendClipboardFiles", "toggleClipboardFileSync", "toggleStatsOverlay", "disconnectAndQuitApp"]
+    @objc public var specialEntries: NSMutableArray = ["widgetSwitchTool", "widgetLayoutTool", "bringUpSoftKeyboard", "enterPip", "sendClipboardFiles", "toggleClipboardFileSync", "toggleStatsOverlay", "pcPowerMenu", "disconnectAndQuitApp"]
     private let specialEntryAliasDic: [String: String] = [
         "widgetSwitchTool": "=toolboxSwitchProfile",
         "widgetLayoutTool": "=toolboxWidgetLayout",
         "bringUpSoftKeyboard": "=toolboxSoftKeyboard",
         "enterPip": "=enterPiP",
-        "sendClipboardFiles": "Send Files",
+        "sendClipboardFiles": "Send to PC",
         "toggleClipboardFileSync": "Respond to Host File Copy Requests",
         "toggleStatsOverlay": "=toolboxStatsOverlay",
+        "pcPowerMenu": "PC Power",
         "disconnectAndQuitApp": "=toolboxDisconnectQuit"
     ]
 
@@ -118,6 +120,7 @@ private typealias ToolboxWidgetPickerDelegateConformance = WidgetPickerViewContr
         #if os(tvOS)
         specialEntries.remove("sendClipboardFiles")
         specialEntries.remove("toggleClipboardFileSync")
+        specialEntries.remove("pcPowerMenu")
         #endif
         setupViews()
         setupConstraints()
@@ -860,6 +863,8 @@ private typealias ToolboxWidgetPickerDelegateConformance = WidgetPickerViewContr
             return "Files".localized
         case "toggleStatsOverlay":
             return "Stats".localized
+        case "pcPowerMenu":
+            return "Sleep, Lock, Restart, Shut Down".localized
         case "disconnectAndQuitApp":
             return "Session".localized
         default:
@@ -881,8 +886,10 @@ private typealias ToolboxWidgetPickerDelegateConformance = WidgetPickerViewContr
             return "doc.on.clipboard"
         case "toggleStatsOverlay":
             return "chart.bar"
-        case "disconnectAndQuitApp":
+        case "pcPowerMenu":
             return "power"
+        case "disconnectAndQuitApp":
+            return "rectangle.portrait.and.arrow.right"
         default:
             return "square"
         }
@@ -895,6 +902,12 @@ private typealias ToolboxWidgetPickerDelegateConformance = WidgetPickerViewContr
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
             guard self.pendingSpecialEntryToken == token else { return }
 #if !os(tvOS)
+            if id == "pcPowerMenu" {
+                self.dismiss(animated: false) {
+                    self.specialEntryDelegate?.showPCPowerMenu?()
+                }
+                return
+            }
             if id == "sendClipboardFiles" || id == "toggleClipboardFileSync" {
                 self.dismiss(animated: false) {
                     if id == "sendClipboardFiles" { FoundationClipboardUI.sendFiles() }
