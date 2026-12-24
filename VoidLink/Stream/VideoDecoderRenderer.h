@@ -41,6 +41,8 @@ typedef struct {
 
 - (void)renderFrame:(Frame *)frame atTime:(CMTime)targetTime;
 - (void)cleanup;
+// The picture shown last, or NULL. Main thread only; the caller releases it.
+- (CVPixelBufferRef)copyLatestPixelBuffer CF_RETURNS_RETAINED;
 - (void)setHdrMode:(BOOL)enabled;
 - (void)safeCopyMetricsTo:(PlotMetrics *)dst from:(PlotMetrics *)src;
 - (void)getAllStats:(video_stats_t *)stats;

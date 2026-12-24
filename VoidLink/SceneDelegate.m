@@ -231,6 +231,12 @@ static BOOL VLIsExternalDisplaySession(UISceneSession *session) {
 - (void)scene:(UIScene *)scene openURLContexts:(NSSet<UIOpenURLContext *> *)URLContexts {
     if (![scene.session.role isEqualToString:UIWindowSceneSessionRoleApplication]) return;
     for (UIOpenURLContext *context in URLContexts) {
+#if !TARGET_OS_TV
+        if ([HomeWidgetBridge canHandleURL:context.URL]) {
+            [HomeWidgetBridge requestConnect];
+            break;
+        }
+#endif
         if (![DeeplinkCoordinator canHandleURL:context.URL]) continue;
         if (_deeplinkMainFrame) {
             [_deeplinkMainFrame.deeplinkCoordinator open:context.URL];

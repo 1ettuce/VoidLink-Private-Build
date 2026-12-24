@@ -140,6 +140,8 @@ static NSArray<UIBarButtonItem *> *VLBarButtonItems(UIBarButtonItem *first, UIBa
     NSString *_wakingHostUUID;
     NSTimer *_wakeDeadline;
     BOOL _checkingWake;
+    NSTimer *_widgetConnectTimer;
+    BOOL _checkingWidgetConnect;
     UIImage *_settingsButtonDefaultImage;
     UIEdgeInsets _settingsButtonDefaultInsets;
 #endif
@@ -2896,6 +2898,10 @@ static NSMutableSet* hostList;
     // A hinge transition can briefly resign active without leaving the app.
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(homeDidEnterBackground:)
                                                name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter removeObserver:self name:[HomeWidgetBridge connectRequestedNotification] object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(startWidgetConnect)
+                                               name:[HomeWidgetBridge connectRequestedNotification] object:nil];
+    [self startWidgetConnect];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(usbTunnelOffersDidChange:)
                                                name:[USBStreamTunnel offersDidChangeNotification] object:nil];
     [self refreshUSBHostView];
@@ -3153,6 +3159,10 @@ static BOOL VLDuoDirectLANAddress(NSString *endpoint) {
                       status:online ? 2 : (host.state == StateOffline ? 1 : 0)
                       paired:host.pairState != PairStateUnpaired
               sessionRunning:running];
+        [HomeWidgetBridge updateWithUUID:host.uuid ?: @""
+                               probeURLs:[self widgetProbeURLsForHost:host]
+                                  status:online ? 2 : (host.state == StateOffline ? 1 : 0)
+                          sessionRunning:running];
         // Discovery can publish a new route while the bitrate slider is being dragged.
         BOOL canRefresh = home.viewIfLoaded.window != nil && !home.isAdjustingBitrate;
         BOOL qualityChanged = canRefresh && [self selectDuoQualityForHost:host];
@@ -3306,12 +3316,73 @@ static BOOL VLDuoDirectLANAddress(NSString *endpoint) {
     }];
 }
 
+#pragma mark Home-screen widget
+
+// Where the widget may ask this PC, by itself, whether it is on.
+- (NSArray<NSString *> *)widgetProbeURLsForHost:(TemporaryHost *)host {
+    NSMutableOrderedSet<NSString *> *urls = [NSMutableOrderedSet orderedSet];
+    for (NSString *endpoint in @[host.localAddress ?: @"", host.address ?: @"", host.externalAddress ?: @"", host.ipv6Address ?: @""]) {
+        NSString *address = endpoint.length ? [Utils addressPortStringToAddress:endpoint] : nil;
+        if (!address.length) continue;
+        if ([address containsString:@":"]) address = [NSString stringWithFormat:@"[%@]", address];
+        [urls addObject:[NSString stringWithFormat:@"http://%@:%u/serverinfo", address, [Utils addressPortStringToPort:endpoint]]];
+    }
+    return urls.array;
+}
+
+// A tap on the widget. The app may still be launching, or hold a PC state from hours ago,
+// so keep looking for a short while until the PC has answered or is known to be off.
+- (void)startWidgetConnect {
+    if (_widgetConnectTimer || [HomeWidgetBridge pendingRequestAge] < 0) return;
+    __weak typeof(self) weakSelf = self;
+    _widgetConnectTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (self == nil) { [timer invalidate]; return; }
+        [self checkWidgetConnect];
+    }];
+    [self checkWidgetConnect];
+}
+
+- (void)finishWidgetConnect {
+    [HomeWidgetBridge clearRequest];
+    [_widgetConnectTimer invalidate];
+    _widgetConnectTimer = nil;
+}
+
+- (void)checkWidgetConnect {
+    NSTimeInterval age = [HomeWidgetBridge pendingRequestAge];
+    // Already streaming or waking: opening the app was all there was to do.
+    if (age < 0 || self.revealViewController.isStreaming || _wakeDeadline) {
+        [self finishWidgetConnect];
+        return;
+    }
+    if (_checkingWidgetConnect || _background || !_singleHostHomeActive || !_singleHostHome.viewIfLoaded.window ||
+        self.presentedViewController || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    TemporaryHost *host = _singleHomeHost;
+    if (host.state == StateOnline && host.activeAddress.length) {
+        _checkingWidgetConnect = YES;
+        [self queryDeeplinkHost:host completion:^(BOOL valid, BOOL busy, NSString *runningID) {
+            self->_checkingWidgetConnect = NO;
+            if (!valid || [HomeWidgetBridge pendingRequestAge] < 0 || self->_background ||
+                self->_singleHomeHost != host || self.presentedViewController) return;
+            [self finishWidgetConnect];
+            [self singleHostHomeConnect];
+        }];
+    } else if (host.state == StateOffline && age > 4) {
+        // Give discovery a moment first: "offline" can be left over from the last visit.
+        [self finishWidgetConnect];
+        [self closeSettingViewAnimated:NO];
+        if (@available(iOS 17.0, *)) [(SingleHostHomeViewController *)_singleHostHome startWaking];
+    }
+}
+
 - (void)singleHostHomeEndSession {
     TemporaryHost *host = _singleHomeHost;
     if (host == nil) return;
     TemporaryApp *app = [self findRunningApp:host] ?: [host.appList anyObject];
     if (app == nil) return;
     [self quitApp:app completion:^(BOOL success) {
+        if (success) [HomeWidgetBridge sessionDidEnd];
         [self updateSingleHostHome];
     }];
 }

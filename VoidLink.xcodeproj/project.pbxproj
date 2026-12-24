@@ -333,6 +333,15 @@
 		FBD3495019FF2174002D2A60 /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD3494F19FF2174002D2A60 /* SettingsViewController.swift */; };
 		FBD3495319FF36FB002D2A60 /* SWRevealViewController.m in Sources */ = {isa = PBXBuildFile; fileRef = FBD3495219FF36FB002D2A60 /* SWRevealViewController.m */; };
 		FBD349621A0089F6002D2A60 /* DataManager.swift in Sources */ = {isa = PBXBuildFile; fileRef = FBD349611A0089F6002D2A60 /* DataManager.swift */; };
+		DE5C0DE00000000000000001 /* WidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE5C0DE00000000000000014 /* WidgetShared.swift */; };
+		DE5C0DE00000000000000002 /* WidgetShared.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE5C0DE00000000000000014 /* WidgetShared.swift */; };
+		DE5C0DE00000000000000003 /* VoidLinkWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE5C0DE00000000000000015 /* VoidLinkWidget.swift */; };
+		DE5C0DE00000000000000004 /* HomeWidgetBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = DE5C0DE00000000000000016 /* HomeWidgetBridge.swift */; };
+		DE5C0DE00000000000000005 /* VoidLinkWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = DE5C0DE00000000000000017 /* VoidLinkWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		DE5C0DE00000000000000006 /* desk-on.jpg in Resources */ = {isa = PBXBuildFile; fileRef = DE5C0DE00000000000000018 /* desk-on.jpg */; };
+		DE5C0DE00000000000000007 /* desk-off.jpg in Resources */ = {isa = PBXBuildFile; fileRef = DE5C0DE00000000000000019 /* desk-off.jpg */; };
+		DE5C0DE00000000000000008 /* desk-on-wide.jpg in Resources */ = {isa = PBXBuildFile; fileRef = DE5C0DE0000000000000001A /* desk-on-wide.jpg */; };
+		DE5C0DE00000000000000009 /* desk-off-wide.jpg in Resources */ = {isa = PBXBuildFile; fileRef = DE5C0DE0000000000000001B /* desk-off-wide.jpg */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -371,6 +380,13 @@
 			remoteGlobalIDString = FB1A67EF21324EE300507771;
 			remoteInfo = "moonlight-common-tv";
 		};
+		DE5C0DE0000000000000002C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = FB290CE619B2C406004C83CF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = DE5C0DE00000000000000028;
+			remoteInfo = VoidLinkWidget;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -381,6 +397,17 @@
 			dstSubfolderSpec = 13;
 			files = (
 				D33F11000000000000000011 /* VoidLinkTopShelf.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DE5C0DE0000000000000002B /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				DE5C0DE00000000000000005 /* VoidLinkWidget.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -664,6 +691,14 @@
 		FBD3495119FF36FB002D2A60 /* SWRevealViewController.h */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.h; path = SWRevealViewController.h; sourceTree = "<group>"; };
 		FBD3495219FF36FB002D2A60 /* SWRevealViewController.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = SWRevealViewController.m; sourceTree = "<group>"; };
 		FBD349611A0089F6002D2A60 /* DataManager.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; name = DataManager.swift; path = Database/DataManager.swift; sourceTree = "<group>"; };
+		DE5C0DE00000000000000014 /* WidgetShared.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "WidgetShared.swift"; path = "VoidLinkWidget/WidgetShared.swift"; sourceTree = SOURCE_ROOT; };
+		DE5C0DE00000000000000015 /* VoidLinkWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "VoidLinkWidget.swift"; path = "VoidLinkWidget/VoidLinkWidget.swift"; sourceTree = SOURCE_ROOT; };
+		DE5C0DE00000000000000016 /* HomeWidgetBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = "HomeWidgetBridge.swift"; path = "VoidLink/Utility/HomeWidgetBridge.swift"; sourceTree = SOURCE_ROOT; };
+		DE5C0DE00000000000000017 /* VoidLinkWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = VoidLinkWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		DE5C0DE00000000000000018 /* desk-on.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "desk-on.jpg"; path = "VoidLinkWidget/desk-on.jpg"; sourceTree = SOURCE_ROOT; };
+		DE5C0DE00000000000000019 /* desk-off.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "desk-off.jpg"; path = "VoidLinkWidget/desk-off.jpg"; sourceTree = SOURCE_ROOT; };
+		DE5C0DE0000000000000001A /* desk-on-wide.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "desk-on-wide.jpg"; path = "VoidLinkWidget/desk-on-wide.jpg"; sourceTree = SOURCE_ROOT; };
+		DE5C0DE0000000000000001B /* desk-off-wide.jpg */ = {isa = PBXFileReference; lastKnownFileType = image.jpeg; name = "desk-off-wide.jpg"; path = "VoidLinkWidget/desk-off-wide.jpg"; sourceTree = SOURCE_ROOT; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -925,6 +960,7 @@
 				FB290CF019B2C406004C83CF /* Frameworks */,
 				FB290CEF19B2C406004C83CF /* Products */,
 				2A1F80873042688800E78B24 /* Recovered References */,
+				DE5C0DE00000000000000031 /* VoidLinkWidget */,
 			);
 			sourceTree = "<group>";
 		};
@@ -932,6 +968,7 @@
 			isa = PBXGroup;
 			children = (
 				FB290CEE19B2C406004C83CF /* VoidLink.app */,
+				DE5C0DE00000000000000017 /* VoidLinkWidget.appex */,
 				A7000000000000000002 /* VoidLink TV.app */,
 				D33F11000000000000000008 /* VoidLinkTopShelf.appex */,
 				2A039E562F72892B00546768 /* VoidLinkPreview.app */,
@@ -1300,6 +1337,20 @@
 			name = Database;
 			sourceTree = "<group>";
 		};
+		DE5C0DE00000000000000031 /* VoidLinkWidget */ = {
+			isa = PBXGroup;
+			children = (
+				DE5C0DE00000000000000014 /* WidgetShared.swift */,
+				DE5C0DE00000000000000015 /* VoidLinkWidget.swift */,
+				DE5C0DE00000000000000016 /* HomeWidgetBridge.swift */,
+				DE5C0DE00000000000000018 /* desk-on.jpg */,
+				DE5C0DE00000000000000019 /* desk-off.jpg */,
+				DE5C0DE0000000000000001A /* desk-on-wide.jpg */,
+				DE5C0DE0000000000000001B /* desk-off-wide.jpg */,
+			);
+			name = VoidLinkWidget;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
@@ -1376,12 +1427,14 @@
 				FB290CEA19B2C406004C83CF /* Sources */,
 				FB290CEB19B2C406004C83CF /* Frameworks */,
 				FB290CEC19B2C406004C83CF /* Resources */,
+				DE5C0DE0000000000000002B /* Embed App Extensions */,
 				E7A600000000000000000001 /* Embed ET Payload */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				98AB2E861CAD468B0089BB98 /* PBXTargetDependency */,
+				DE5C0DE0000000000000002D /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				18A0EE282EFBCBFB00BA853A /* SVGs */,
@@ -1391,6 +1444,22 @@
 			productName = Limelight;
 			productReference = FB290CEE19B2C406004C83CF /* VoidLink.app */;
 			productType = "com.apple.product-type.application";
+		};
+		DE5C0DE00000000000000028 /* VoidLinkWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = DE5C0DE0000000000000002E /* Build configuration list for PBXNativeTarget "VoidLinkWidget" */;
+			buildPhases = (
+				DE5C0DE00000000000000029 /* Sources */,
+				DE5C0DE0000000000000002A /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = VoidLinkWidget;
+			productName = VoidLinkWidget;
+			productReference = DE5C0DE00000000000000017 /* VoidLinkWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -1438,6 +1507,7 @@
 			projectRoot = "";
 			targets = (
 				FB290CED19B2C406004C83CF /* VoidLink */,
+				DE5C0DE00000000000000028 /* VoidLinkWidget */,
 				2A039E552F72892B00546768 /* VoidLinkPreview */,
 				A7000000000000000001 /* VoidLink TV */,
 				D33F1100000000000000000A /* VoidLink Top Shelf */,
@@ -1497,6 +1567,17 @@
 				8454AC6A2C319BDA00F0A302 /* iPhone.storyboard in Resources */,
 				843667F02D9D7173004A7D7F /* widgetTemplates.bin in Resources */,
 				84FD0B542C3134A6006B5BE5 /* Localizable.xcstrings in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		DE5C0DE0000000000000002A /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DE5C0DE00000000000000006 /* desk-on.jpg in Resources */,
+				DE5C0DE00000000000000007 /* desk-off.jpg in Resources */,
+				DE5C0DE00000000000000008 /* desk-on-wide.jpg in Resources */,
+				DE5C0DE00000000000000009 /* desk-off-wide.jpg in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1689,6 +1770,8 @@
 				F5C11000000000000000000C /* FoundationClipboardHTTP.swift in Sources */,
 				F5C11000000000000000000D /* ClipboardHelper.swift in Sources */,
 				F5C1100000000000000000AD /* FoundationPCUpload.swift in Sources */,
+				DE5C0DE00000000000000001 /* WidgetShared.swift in Sources */,
+				DE5C0DE00000000000000004 /* HomeWidgetBridge.swift in Sources */,
 				E82000000000000000000004 /* FoundationSunUtils.swift in Sources */,
 				D7319C4B31AF000100000002 /* HostSettingsSwiftUI.swift in Sources */,
 				A5E771022FFF100100000002 /* SettingsSwiftUI.swift in Sources */,
@@ -1826,6 +1909,15 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		DE5C0DE00000000000000029 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				DE5C0DE00000000000000002 /* WidgetShared.swift in Sources */,
+				DE5C0DE00000000000000003 /* VoidLinkWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -1843,6 +1935,11 @@
 			isa = PBXTargetDependency;
 			target = D33F1100000000000000000A /* VoidLink Top Shelf */;
 			targetProxy = D33F11000000000000000012 /* PBXContainerItemProxy */;
+		};
+		DE5C0DE0000000000000002D /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = DE5C0DE00000000000000028 /* VoidLinkWidget */;
+			targetProxy = DE5C0DE0000000000000002C /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -2451,6 +2548,56 @@
 			};
 			name = Release;
 		};
+		DE5C0DE0000000000000002F /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = x;
+				DEVELOPMENT_TEAM = FRL23UV4N9;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = VoidLinkWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = VoidLink;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.voidlink.tf.debug10.iOS.Widget;
+				PRODUCT_NAME = VoidLinkWidget;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) VOIDLINK_WIDGET";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Debug;
+		};
+		DE5C0DE00000000000000030 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = x;
+				DEVELOPMENT_TEAM = FRL23UV4N9;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_FILE = VoidLinkWidget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = VoidLink;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.0.1;
+				PRODUCT_BUNDLE_IDENTIFIER = com.voidlink.tf.iOS.Widget;
+				PRODUCT_NAME = VoidLinkWidget;
+				SKIP_INSTALL = YES;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "$(inherited) VOIDLINK_WIDGET";
+				SWIFT_VERSION = 5.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -2495,6 +2642,15 @@
 			buildConfigurations = (
 				FB290D2119B2C406004C83CF /* Debug */,
 				FB290D2219B2C406004C83CF /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		DE5C0DE0000000000000002E /* Build configuration list for PBXNativeTarget "VoidLinkWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				DE5C0DE0000000000000002F /* Debug */,
+				DE5C0DE00000000000000030 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;

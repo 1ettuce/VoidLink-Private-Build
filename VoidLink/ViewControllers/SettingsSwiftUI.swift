@@ -8798,6 +8798,12 @@ final class SingleHostHomeViewController: UIViewController {
         model.waking = false
     }
 
+    /// Same as tapping "Wake PC": sends Wake-on-LAN once, then connects when the PC answers.
+    @objc func startWaking() {
+        guard !model.waking, model.status == .offline else { return }
+        model.waking = delegate?.singleHostHomeWake() == true
+    }
+
     private func applyQuickSettings(tier: Int?, frameRate: Int?, bitrateKbps: Double?) {
         if let store = delegate?.singleHostHomeSettingsController()?.swiftUISettingsStore {
             store.applyHomeQuickSettings(resolutionTier: tier, frameRate: frameRate, bitrateKbps: bitrateKbps)

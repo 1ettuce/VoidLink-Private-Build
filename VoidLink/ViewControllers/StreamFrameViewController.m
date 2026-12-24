@@ -1634,8 +1634,21 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [self.view bringSubviewToFront:_transientHUDView];
 }
 
+#if !TARGET_OS_TV
+// The home-screen widget shows the picture the user left the PC with.
+- (void)saveHomeWidgetFrame {
+    CVPixelBufferRef picture = [_streamMan.videoRenderer copyLatestPixelBuffer];
+    if (picture == NULL) return;
+    [HomeWidgetBridge saveFrame:picture];
+    CVPixelBufferRelease(picture);
+}
+#endif
+
 - (void)returnToMainFrame {
 #if !TARGET_OS_TV
+    [self saveHomeWidgetFrame];
+    // A widget tap that brought this stream back must not start another one after it.
+    [HomeWidgetBridge clearRequest];
     [self endStreamOrientationLock];
 #endif
     if (@available(iOS 13.0, *)) {
@@ -1768,6 +1781,7 @@ static __weak StreamFrameViewController *VLSharedStreamFrameViewController = nil
     [_streamView saveStreamingGameProfileChanges];
 
 #if !TARGET_OS_TV
+    [self saveHomeWidgetFrame];
     [_pcPowerRequest cancelRequests];
     _pcPowerRequest = nil;
 #endif

@@ -32,6 +32,7 @@
 #include <libavutil/mem.h>
 #include <mach/mach_time.h>
 #include <math.h>
+#include <os/lock.h>
 #include <stdatomic.h>
 
 // Define for extra logging related to frame pacing
@@ -98,6 +99,10 @@ extern int ff_isom_write_av1c(AVIOContext *pb, const uint8_t *buf, int size,
     // Legacy/Off pacing: set while frames were dropped (backgrounded without PiP, or a
     // failed display layer). Only touched on the submit path, so it needs no locking.
     BOOL _awaitingKeyframeAfterDroppedFrames;
+
+    // Last decoded picture, kept for the home-screen widget. Replaced on _vtq, read on main.
+    os_unfair_lock _latestPixelBufferLock;
+    CVPixelBufferRef _latestPixelBuffer;
 
     // CMTime playTime;
     // NSTimeInterval previousLinkTime;
@@ -810,6 +815,28 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
     if (_formatDescImageBuffer != NULL) {
         CFRelease(_formatDescImageBuffer);
     }
+    CVPixelBufferRelease(_latestPixelBuffer);
+}
+
+- (void)keepLatestPixelBuffer:(CVPixelBufferRef)pixelBuffer {
+    CVPixelBufferRetain(pixelBuffer);
+    os_unfair_lock_lock(&_latestPixelBufferLock);
+    CVPixelBufferRef previous = _latestPixelBuffer;
+    _latestPixelBuffer = pixelBuffer;
+    os_unfair_lock_unlock(&_latestPixelBufferLock);
+    CVPixelBufferRelease(previous);
+}
+
+- (CVPixelBufferRef)copyLatestPixelBuffer {
+    os_unfair_lock_lock(&_latestPixelBufferLock);
+    CVPixelBufferRef pixelBuffer = CVPixelBufferRetain(_latestPixelBuffer);
+    os_unfair_lock_unlock(&_latestPixelBufferLock);
+    if (pixelBuffer != NULL) return pixelBuffer;
+    // Legacy/Off pacing hands compressed frames to the layer, which decodes them itself.
+    if (@available(iOS 17.4, tvOS 17.4, *)) {
+        return [_displayLayer.sampleBufferRenderer copyDisplayedPixelBuffer];
+    }
+    return NULL;
 }
 
 - (void)cleanup{
@@ -1444,6 +1471,7 @@ int DrSubmitDecodeUnit(PDECODE_UNIT decodeUnit);
                 // serial processing queue also owns the AVSB format cache now.
                 CVPixelBufferRef pixelBuffer = CVPixelBufferRetain((CVPixelBufferRef)imageBuffer);
                 dispatch_async(self->_vtq, ^{
+                    [self keepLatestPixelBuffer:pixelBuffer];
                     Frame *frame = nil;
                     if (self->_renderingBackend == RENDER_AVSB) {
                         if (self->_formatDescImageBuffer == NULL || !CMVideoFormatDescriptionMatchesImageBuffer(self->_formatDescImageBuffer, pixelBuffer)) {
